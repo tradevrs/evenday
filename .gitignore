@@ -1,0 +1,3 @@
+# Never publish real figures
+*.csv
+evenday-backup-*.json
