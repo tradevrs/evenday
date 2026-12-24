@@ -19,7 +19,7 @@
   const DESK = { tide: '#edf4f5', sage: '#f0f5ef', heather: '#f4f2f8' };
   let look; try { look = localStorage.getItem('evenday:look'); } catch { /* storage blocked */ } if (!LOOKS[look]) look = 'tide';
   const wear = l => { look = l; document.documentElement.dataset.look = l; $('meta[name=theme-color]').content = DESK[l]; }; wear(look);
-  let tab = 'now', month = today.slice(0, 7), day = null, money = 'activity', extraTry = null, stratTry = null, draft = null, before = null;
+  let tab = 'now', month = today.slice(0, 7), day = null, money = 'plan', extraTry = null, stratTry = null, draft = null, before = null;
   // Account sync. `phase` stays 'off' while config.js is empty.
   const flag = { get: k => { try { return localStorage.getItem(k) === '1'; } catch { return false; } }, set: (k, v) => { try { v ? localStorage.setItem(k, '1') : localStorage.removeItem(k); } catch { /* storage blocked */ } } };
   const A = { phase: 'off', cloud: null, user: null, live: false, status: { pending: false, offline: false } };
@@ -63,6 +63,7 @@
     if (o.past) return '<span class="when lt">Behind</span>';
     const g = Core.daysBetween(today, o.date);
     if (g < 0) return `<span class="when lt">${o.kind === 'income' ? 'Expected ' + plural(-g, 'day') + ' ago' : plural(-g, 'day') + ' late'}</span>`;
+    if (o.check) return '<span class="when"><mark>Date to check</mark></span>';
     const t = g === 0 ? 'Today' : g === 1 ? 'Tomorrow' : shortDate(o.date);
     return `<span class="when">${g <= 7 && o.kind !== 'income' ? `<mark>${t}</mark>` : t}</span>`;
   }
@@ -82,7 +83,7 @@
     const hero = r.balance === null
       ? `<div class="hero"><div class="soft">To pay ${until}</div><div class="big n">${cash(r.due, { round: 1 })}</div><p class="soft">Add your bank balance to see what’s left after this.</p><button class="btn fill" data-act="balance">Add balance</button></div>`
       : `<div class="hero"><div class="soft">${r.free < 0 ? "Not enough" : "Free to spend"} ${until}</div><div class="big n">${cash(whole(r.free), { round: 1 })}</div>
-        <div class="soft">${r.dueCount ? `After ${plural(r.dueCount, 'payment')} of ${cash(r.due)}${r.aside ? ` and ${cash(r.aside)} to put aside` : ''}.` : (S.debts.length || S.items.some(i => i.kind === 'bill') ? 'Nothing to pay before then.' : 'No bills added yet, so this is your whole balance.')}${daily}</div><button data-act="balance">Balance now ${cash(r.balance)}${Core.daysBetween(S.balance.date, today) > 2 ? `, worked out from ${shortDate(S.balance.date)}` : ''}</button></div>`;
+        <div class="soft">${r.dueCount ? `After ${plural(r.dueCount, 'payment')} of ${cash(r.due)}${r.aside ? ` and ${cash(r.aside)} to put aside` : ''}.${r.everyday ? ` ${cash(r.everyday, { round: 1 })} is kept for everyday spending.` : ''}` : (S.debts.length || S.items.some(i => i.kind === 'bill') ? 'Nothing to pay before then.' : 'No bills added yet, so this is your whole balance.')}${daily}${r.behind ? ` The ${cash(r.behind)} you’re behind on isn’t taken off.` : ''}</div><button data-act="balance">Balance now ${cash(r.balance)}${Core.daysBetween(S.balance.date, today) > 2 ? `, worked out from ${shortDate(S.balance.date)}` : ''}</button></div>`;
     const nothing = !S.items.length && !S.debts.length;
     return hero + (r.short ? `<div class="alert" role="alert"><b>${cash(r.short.amount)} short on ${shortDate(r.short.date)}</b><br>${esc(r.short.name)} is the payment that runs over. Money that hasn’t arrived on time isn’t counted.</div>` : '')
       + flow(Core.monthSummary(S, today.slice(0, 7), today))
@@ -134,18 +135,32 @@
   }
 
   function moneyView() {
-    const seg = `<div class="seg"><button data-act="money" data-v="activity" aria-pressed="${money === 'activity'}">Activity</button><button data-act="money" data-v="regular" aria-pressed="${money === 'regular'}">Regular</button><button data-act="money" data-v="savings" aria-pressed="${money === 'savings'}">Savings</button></div>`;
+    const seg = `<div class="seg"><button data-act="money" data-v="plan" aria-pressed="${money === 'plan'}">Plan</button><button data-act="money" data-v="activity" aria-pressed="${money === 'activity'}">Activity</button><button data-act="money" data-v="savings" aria-pressed="${money === 'savings'}">Savings</button></div>`;
     if (money === 'savings') return `<section class="bare">${seg}</section>${savingsView()}`;
-    if (money === 'regular') {
-      const list = (k, t, empty) => `<section><h2>${t}</h2>${S.items.filter(i => i.kind === k).sort((a, b) => b.amount - a.amount).map(i => `<div class="row"><button class="what" data-act="open" data-id="${i.id}"><b>${esc(i.name)}</b><span class="when">${FREQ[i.freq]}${i.level ? `, priority ${i.level}` : ''}${i.behind ? `, ${cash(i.behind)} behind` : ''}</span></button><span class="amt n ${k === 'income' ? 'in' : ''}">${cash(i.amount)}</span></div>`).join('') || `<p class="empty">${empty}</p>`}</section>`;
-      return `<section class="bare">${seg}</section>${list('income', 'Money in', 'Add your pay or any regular income with the plus button.')}${list('bill', 'Bills', 'Add rent, power, phone and anything else that repeats.')}<section class="bare"><button class="btn alt" data-act="order">Choose what gets paid first</button></section>`;
-    }
+    if (money === 'plan') return `<section class="bare">${seg}</section>${planView()}`;
     const tx = S.tx.filter(t => t.date.slice(0, 7) === month).sort((a, b) => b.date.localeCompare(a.date) || b.at - a.at), cats = {};
     for (const t of tx) if (t.amount < 0 && t.cat !== 'Transfer') cats[t.cat] = (cats[t.cat] || 0) - t.amount;
     const top = Object.entries(cats).sort((a, b) => b[1] - a[1]), max = top.length ? top[0][1] : 1;
     return `<section class="bare">${seg}<div class="mon"><button data-act="mon" data-n="-1" aria-label="Previous month">‹</button><h1>${monthName(month)}</h1><button data-act="mon" data-n="1" aria-label="Next month">›</button></div></section>
       ${top.length ? `<section class="bars"><h2>Where it went</h2>${top.map(([c, v]) => `<div style="padding:7px 0"><div style="display:flex;justify-content:space-between"><span>${esc(c)}</span><span class="n">${cash(v, { round: 1 })}</span></div><span class="bar" style="width:${(v / max * 100).toFixed(1)}%"></span></div>`).join('')}</section>` : ''}
       <section><h2>Activity</h2>${tx.map(txRow).join('') || '<p class="empty">Nothing recorded this month.</p>'}</section><section class="bare"><button class="btn" data-act="import">Import a statement</button></section>`;
+  }
+
+  // Everything entered so far, on one page.
+  function planView() {
+    const p = Core.plan(S), r = { round: 1 }, n = f => S.items.filter(f).length;
+    const row = (i, sign = '') => `<div class="row"><button class="what" data-act="open" data-id="${i.id}"><b>${esc(i.name)}</b><span class="when">${i.freq === 'monthly' ? 'Every month' : `${cash(i.amount)} ${FREQ[i.freq].toLowerCase()}`}${i.behind ? ` <span class="when lt">${cash(i.behind)} behind</span>` : ''}${i.check ? ' <mark>Date to check</mark>' : ''}</span></button><span class="amt n ${sign ? 'in' : ''}">${i.freq === 'once' ? cash(i.amount) : sign + cash(Core.perMonth(i), i.freq === 'monthly' ? {} : r)}</span></div>`;
+    const part = (title, total, list, empty, k, add) => `<section><h2>${title}<span class="n">${total}</span></h2>${list || `<p class="empty">${empty}</p>`}<button class="btn alt" data-act="new" data-k="${k}" style="margin:8px 0 10px">${add}</button></section>`;
+    const by = l => [...l].sort((a, b) => Core.perMonth(b) - Core.perMonth(a)), unsorted = Core.toSort(S).length;
+    const todo = [!p.income.length && ['Which income comes every month', unsorted ? 'sort' : 'new', 'income'], ...S.items.filter(i => i.check).map(i => [`When ${esc(i.name)} is due`, 'open', i.id]), ...p.debts.filter(d => !d.min).map(d => [`What you can pay each month on ${esc(d.name)}`, 'open', d.id]),
+      !n(i => i.kind === 'bill' && i.freq === 'yearly') && ['Yearly bills, such as car tax and insurance', 'new', 'yearly'], !S.savings && ['What’s in savings', 'savings']].filter(Boolean);
+    return `<div class="hero"><div class="soft">${p.in ? (p.left < 0 ? 'Short each month' : 'Left each month') : 'Going out each month'}</div><div class="big n">${cash(p.in ? Math.abs(p.left) : p.out, r)}</div><div class="soft">${p.in ? `${cash(p.in, r)} in, ${cash(p.out, r)} out.` : 'Add your income to see what’s left.'}${p.owed + p.missed ? ` You owe ${cash(p.owed + p.missed)} on top.` : ''}</div></div>
+      ${todo.length ? `<section><h2>Still missing<span class="n">${todo.length}</span></h2>${todo.map(([t, act, k]) => `<button class="stepline" data-act="${act}" ${k ? `data-k="${k}" data-id="${k}"` : ''}><i aria-hidden="true"></i><span>${t}</span></button>`).join('')}</section>` : ''}
+      ${part('Money in', p.in ? cash(p.in, r) + ' a month' : '', by(p.income).map(i => row(i, '+')).join(''), 'Nothing yet.', 'income', 'Add income')}
+      ${part('Bills', cash(p.billsOut, r) + ' a month', by(p.bills).map(i => row(i)).join(''), 'Nothing yet.', 'bill', 'Add a bill')}
+      ${part('Everyday spending', cash(p.everydayOut, r) + ' a month', by(p.everyday).map(i => row(i)).join(''), 'Fuel, food and other things without a due date.', 'budget', 'Add everyday spending')}
+      ${part('Debts', cash(p.owed) + ' owed', p.debts.map(d => `<div class="row"><button class="what" data-act="open" data-id="${d.id}"><b>${esc(d.name)}</b><span class="when">${d.min ? `${cash(d.min)} a month` : '<mark>No monthly amount yet</mark>'}${d.behind ? ` <span class="when lt">${cash(Math.min(d.behind, d.balance))} behind</span>` : ''}</span></button><span class="amt n">${cash(d.balance)}</span></div>`).join(''), 'Nothing yet.', 'debt', 'Add a debt')}
+      <section class="bare"><button class="btn alt" data-act="order">Choose what gets paid first</button></section>`;
   }
 
   function debtsView() {
@@ -159,12 +174,12 @@
     const growing = p.growing.map(g => `<div class="note err"><b>${esc(g.name)} isn’t shrinking on its minimum</b><br>It adds about ${cash(g.interest)} interest a month and the minimum is ${cash(g.min)}. Paying more than the interest is what brings it down.</div>`).join('');
     const diff = !changed || p.never || saved.never ? '' : [saved.months - p.months ? `${plural(Math.abs(saved.months - p.months), 'month')} ${saved.months > p.months ? 'sooner' : 'later'}` : 'Same date', `${cash(Math.abs(saved.interest - p.interest), { round: 1 })} ${p.interest <= saved.interest ? 'less' : 'more'} interest`].join(', ');
     const order = Core.orderDebts(debts, strat), show = p.rows.map((r, i) => ({ ...r, i })).filter(r => r.i < 3 || r.cleared.length);
-    return `<section><div class="soft">${p.never ? 'Debt-free date' : 'Debt-free by'}</div><h1 style="font-size:34px">${p.never ? 'Not on these payments' : monthName(at(p.months - 1))}</h1>
+    return `<section><div class="soft">${p.never ? 'Debt-free date' : 'Debt-free by'}</div><h1 style="font-size:34px">${!p.months && !p.growing.length && p.never ? 'Not set yet' : p.never ? 'Not on these payments' : monthName(at(p.months - 1))}</h1>
       <div class="soft">${cash(debts.reduce((t, d) => t + d.balance, 0))} owed${p.never ? '' : `, about ${cash(p.interest, { round: 1 })} interest to go`}</div>${growing}
       <div class="step"><button data-act="extra" data-n="-1" aria-label="Pay less extra">−</button><div><b class="n">${cash(extra)} extra a month</b><br><small class="soft">${diff || 'On top of the minimums'}</small></div><button data-act="extra" data-n="1" aria-label="Pay more extra">+</button></div>
       <div class="seg"><button data-act="strat" data-v="rate" aria-pressed="${strat === 'rate'}">Highest rate first</button><button data-act="strat" data-v="small" aria-pressed="${strat === 'small'}">Smallest first</button></div>
       ${changed ? '<button class="btn" data-act="useplan">Use this plan</button>' : ''}</section>
-      <section><h2>Your debts</h2>${order.map((d, i) => `<div class="row"><button class="what" data-act="open" data-id="${d.id}"><b>${esc(d.name)}</b><span class="when">${d.apr}%, minimum ${cash(d.min)}${d.behind ? `, ${cash(d.behind)} behind` : ''}${i === 0 && extra ? ', gets the extra' : ''}${p.done[d.id] ? `<br>Gone ${my(at(p.done[d.id] - 1))}` : ''}</span></button><span class="amt n">${cash(d.balance)}</span></div>`).join('')}</section>
+      <section><h2>Your debts</h2>${order.map((d, i) => `<div class="row"><button class="what" data-act="open" data-id="${d.id}"><b>${esc(d.name)}</b><span class="when">${d.min ? `${d.apr}%, minimum ${cash(d.min)}` : 'No monthly amount yet'}${d.behind ? `, ${cash(d.behind)} behind` : ''}${i === 0 && extra ? ', gets the extra' : ''}${p.done[d.id] ? `<br>Gone ${my(at(p.done[d.id] - 1))}` : ''}</span></button><span class="amt n">${cash(d.balance)}</span></div>`).join('')}</section>
       ${p.never ? '' : `<section><h2>Month by month</h2><div class="scroll"><table><tr><th>Month</th>${order.map(d => `<th>${esc(d.name.length > 10 ? d.name.slice(0, 9) + '…' : d.name)}</th>`).join('')}<th>Owed</th></tr>${show.map((r, k) => `${k && r.i - show[k - 1].i > 1 ? `<tr><td colspan="${order.length + 2}" class="soft" style="text-align:left">${plural(r.i - show[k - 1].i - 1, 'month')} between</td></tr>` : ''}<tr class="${r.cleared.length ? 'clr' : ''}"><td>${my(at(r.i))}</td>${order.map(d => `<td class="n">${r.cleared.includes(d.id) ? 'Paid off' : r.pay[d.id] ? cash(r.pay[d.id], { round: 1 }) : ''}</td>`).join('')}<td class="n">${cash(r.owed, { round: 1 })}</td></tr>`).join('')}</table></div>
       <p class="soft small" style="padding-top:12px">An estimate. Update balances from your statements to keep it close. Not financial advice.</p></section>`}`;
   }
@@ -264,7 +279,7 @@
   const problem = text => { $('#form-error').innerHTML = `<div class="note err" role="alert">${esc(text)}</div>`; };
   const ERR = '<div id="form-error"></div>', catList = Core.CATEGORIES.map(c => [c, c]);
 
-  const addMenu = () => open('Add', `<div class="menu"><button data-act="new" data-k="spend">Money spent<small>Groceries, lunch, a one-off</small></button><button data-act="new" data-k="got">Money received<small>A one-off, not your regular pay</small></button><button data-act="import">Bank statement<small>Import a PDF or CSV file from your bank</small></button><button data-act="new" data-k="bill">Regular bill<small>Rent, power, phone, or one future payment</small></button><button data-act="new" data-k="income">Regular income<small>Pay, pension, benefits</small></button><button data-act="new" data-k="debt">Debt<small>Card, loan or instalments</small></button></div>`);
+  const addMenu = () => open('Add', `<div class="menu"><button data-act="new" data-k="spend">Money spent<small>Groceries, lunch, a one-off</small></button><button data-act="new" data-k="got">Money received<small>A one-off, not your regular pay</small></button><button data-act="import">Bank statement<small>Import a PDF or CSV file from your bank</small></button><button data-act="new" data-k="bill">Regular bill<small>Rent, power, phone, or one future payment</small></button><button data-act="new" data-k="income">Regular income<small>Pay, pension, benefits</small></button><button data-act="new" data-k="budget">Everyday spending<small>An amount a week or month for fuel, food and so on</small></button><button data-act="new" data-k="debt">Debt<small>Card, loan or instalments</small></button></div>`);
 
   function txForm(k) {
     draft = { form: 'tx', k };
@@ -279,8 +294,12 @@
   }
   function debtForm(d) {
     draft = { form: 'debt', id: d && d.id };
-    open(d ? 'Edit ' + esc(d.name) : 'Add a debt', `${field('f-name', 'Nickname <small>(no card or account numbers)</small>', d?.name, 'maxlength="40"')}${moneyField('f-amount', 'Balance owed now', d ? Core.debtBalance(S, d) : null)}<div class="two">${field('f-apr', 'Yearly interest %', d?.apr ?? '', 'inputmode="decimal"')}${moneyField('f-min', 'Minimum a month', d?.min)}</div>
-      ${field('f-date', d ? 'First payment date' : 'Next payment date', d?.start || today, 'type="date"')}${moneyField('f-behind', 'Behind by <small>(missed payments, not the next one)</small>', d?.behind || null)}${ERR}<button class="btn" data-act="save">Save</button>${d ? '<button class="btn bad" data-act="remove">Remove</button>' : ''}`);
+    open(d ? 'Edit ' + esc(d.name) : 'Add a debt', `${field('f-name', 'Nickname <small>(no card or account numbers)</small>', d?.name, 'maxlength="40"')}${moneyField('f-amount', 'Balance owed now', d ? Core.debtBalance(S, d) : null)}<div class="two">${field('f-apr', 'Yearly interest %', d?.apr ?? '', 'inputmode="decimal"')}${moneyField('f-min', 'Minimum a month', d?.min || null)}</div>
+      ${field('f-date', d ? 'First payment date' : 'Next payment date', d?.start || today, 'type="date"')}<p class="soft small" style="margin-top:8px">Leave interest and the monthly amount empty if you don’t know them or nothing is agreed yet.</p>${moneyField('f-behind', 'Behind by <small>(missed payments, not the next one)</small>', d?.behind || null)}${ERR}<button class="btn" data-act="save">Save</button>${d ? '<button class="btn bad" data-act="remove">Remove</button>' : ''}`);
+  }
+  function budgetForm(b) {
+    draft = { form: 'budget', id: b && b.id };
+    open(b ? 'Edit ' + esc(b.name) : 'Everyday spending', `<p class="soft">For things without a due date, like fuel or food. The amount is kept back from what’s free to spend.</p>${field('f-name', 'Name', b?.name, 'maxlength="60"')}<div class="two">${moneyField('f-amount', 'Amount', b?.amount)}${select('f-freq', 'How often', [['weekly', 'Every week'], ['monthly', 'Every month']], b?.freq || 'weekly')}</div>${ERR}<button class="btn" data-act="save">Save</button>${b ? '<button class="btn bad" data-act="remove">Remove</button>' : ''}`);
   }
   function paySheet(o) { draft = { form: 'past', o }; open('Pay what’s behind', `<p class="soft">${esc(o.name)}: ${cash(o.amount)} behind. Type what you paid. The rest stays on your list.</p>${moneyField('f-amount', 'Paid', o.amount, 1)}${ERR}<button class="btn" data-act="save">Save</button>`); }
   function asideForm(id) {
@@ -318,6 +337,7 @@
     if (f === 'txedit') { const cat = val('f-cat'), rule = $('#f-rule').checked; if (commit(edit(s => { const t = s.tx.find(t => t.id === draft.id); if (!t) return; const p = Core.payee(t.desc); t.cat = cat; if (rule && p) { s.rules[p] = cat; for (const x of s.tx) if (Core.payee(x.desc) === p) x.cat = cat; } }), 'Category saved')) close(); return; }
     if (f === 'savings') { if (amount === null || amount < 0) return problem('Type the balance as a number.'); if (commit(edit(s => { s.savings = { amount, date: today }; }), 'Savings saved')) close(); return; }
     if (!amount || amount < 0) return problem('Type an amount above zero.');
+    if (f === 'budget') { if (!name) return problem('Give it a name.'); if (commit(edit(s => { const v = { name, amount, freq: val('f-freq'), kind: 'budget' }, o = s.items.find(i => i.id === draft.id); if (o) Object.assign(o, v); else s.items.push({ id: newId(), ...v }); }), 'Saved')) close(); return; }
     if (f === 'past') { if (amount > draft.o.amount) return problem(`That’s more than the ${cash(draft.o.amount)} you’re behind.`); if (commit(Core.pay(S, draft.o, amount, today, newId, Date.now()), 'Payment saved')) close(); return; }
     if (f === 'aside') { if (commit(Core.putAside(S, draft.id, amount, today, newId, Date.now()), `${cash(amount)} put aside`)) close(); return; }
     const extraMoney = id => !$('#' + id) || !val(id) ? 0 : readMoney(val(id)), behind = extraMoney('f-behind'), saved = extraMoney('f-saved');
@@ -327,11 +347,11 @@
     let next;
     if (f === 'tx') { const got = draft.k === 'got', cat = got ? 'Income' : val('f-cat'); next = edit(s => s.tx.push({ id: newId(), date, desc: name || (got ? 'Money received' : cat), amount: got ? amount : -amount, cat, src: 'bank', link: null, at: Date.now() })); }
     else if (!name) return problem('Give it a name.');
-    else if (f === 'item') next = edit(s => { const v = { name, amount, freq: val('f-freq'), start: date, kind: draft.k, essential: !!$('#f-ess')?.checked, ...(draft.k === 'bill' ? { behind, saved, aside: $('#f-aside').checked } : {}) }; const o = s.items.find(i => i.id === draft.id); if (o) Object.assign(o, v); else s.items.push({ id: newId(), ...v }); });
+    else if (f === 'item') next = edit(s => { const v = { name, amount, freq: val('f-freq'), start: date, check: null, kind: draft.k, essential: !!$('#f-ess')?.checked, ...(draft.k === 'bill' ? { behind, saved, aside: $('#f-aside').checked } : {}) }; const o = s.items.find(i => i.id === draft.id); if (o) Object.assign(o, v); else s.items.push({ id: newId(), ...v }); });
     else {
-      const aprText = val('f-apr').replace(',', '.'), apr = Number(aprText), min = readMoney(val('f-min'));
-      if (aprText === '' || !(apr >= 0 && apr < 1000)) return problem('Type the yearly interest rate, or 0 if there is none.');
-      if (!min || min < 0) return problem('Type the minimum monthly payment.');
+      const aprText = val('f-apr').replace(',', '.'), apr = Number(aprText), min = val('f-min') ? readMoney(val('f-min')) : 0;
+      if (!(apr >= 0 && apr < 1000)) return problem('Type the yearly interest rate as a number, or leave it empty.');
+      if (min === null || min < 0) return problem('Type the monthly payment as a number, or leave it empty.');
       next = edit(s => { const v = { name, balance: amount, apr, min, behind, start: date, balanceDate: today, balanceAt: Date.now() }, o = s.debts.find(d => d.id === draft.id); if (o) { if (Core.debtBalance(S, o) === amount) { delete v.balance; delete v.balanceDate; delete v.balanceAt; } Object.assign(o, v); } else s.debts.push({ id: newId(), ...v }); });
     }
     if (commit(next, 'Saved')) close();
@@ -460,8 +480,8 @@
     'leave-demo'() { store.clear(DEMO); demo = false; S = A.live ? A.state : store.load(KEY); before = null; tab = 'now'; $('#toast').innerHTML = ''; render(); },
     tab(b) { tab = b.dataset.v; extraTry = stratTry = null; day = null; if (tab === 'month') month = today.slice(0, 7); render(); scrollTo(0, 0); },
     add: addMenu, close, save, remove, settings, balance: balanceForm, import: () => importStart(),
-    new(b) { const k = b.dataset.k; k === 'debt' ? debtForm() : k === 'yearly' ? itemForm('bill', null, 'yearly') : k === 'bill' || k === 'income' ? itemForm(k) : txForm(k); },
-    open(b) { const it = S.items.find(i => i.id === b.dataset.id); it ? itemForm(it.kind, it) : debtForm(S.debts.find(d => d.id === b.dataset.id)); },
+    new(b) { const k = b.dataset.k; k === 'debt' ? debtForm() : k === 'budget' ? budgetForm() : k === 'yearly' ? itemForm('bill', null, 'yearly') : k === 'bill' || k === 'income' ? itemForm(k) : txForm(k); },
+    open(b) { const it = S.items.find(i => i.id === b.dataset.id); it ? it.kind === 'budget' ? budgetForm(it) : itemForm(it.kind, it) : debtForm(S.debts.find(d => d.id === b.dataset.id)); },
     tx(b) { txEdit(S.tx.find(t => t.id === b.dataset.id)); },
     pay(b) { const past = Core.arrears(S, today).find(o => o.id === b.dataset.id); if (past) return paySheet(past); const o = findOcc(b.dataset.id); commit(Core.pay(S, o, o.amount, today, newId, Date.now()), `${o.name} marked as ${o.kind === 'income' ? 'arrived' : 'paid'}`); },
     unpay(b) { commit(Core.unpay(S, b.dataset.id), 'Back on the list'); },

@@ -61,9 +61,10 @@
     const out = [];
     const push = (item, kind, date, amount, essential) => {
       const id = item.id + '@' + date, mark = state.marks[id] || null;
-      out.push({ id, itemId: item.id, name: item.name, kind, date, essential, mark, match: item.match || null, level: item.level || null, amount: mark ? mark.amount : amount });
+      out.push({ id, itemId: item.id, name: item.name, kind, date, essential, mark, match: item.match || null, level: item.level || null, check: item.check || null, amount: mark ? mark.amount : amount });
     };
     for (const it of state.items) {
+      if (it.kind === 'budget') continue; // everyday spending has no due date
       let saved = it.saved || 0;
       for (const d of datesFor(it, to)) { push(it, it.kind, d, it.amount, !!it.essential); const o = out[out.length - 1]; if (saved && !o.mark) { o.saved = Math.min(saved, o.amount); saved = 0; } }
     }
@@ -74,6 +75,7 @@
         if (state.marks[debt.id + '@' + d]) { push(debt, 'debt', d, 0, true); continue; }
         if (left <= 0) continue;
         const pay = Math.min(left, debt.min + (target && target.id === debt.id ? state.extra : 0));
+        if (pay <= 0) continue; // nothing agreed yet
         left -= pay;
         push(debt, 'debt', d, pay, true);
       }
@@ -135,7 +137,7 @@
       received: sum(tx.filter(t => t.amount > 0), t => t.amount) + sum(marks.filter(([, m]) => m.income), ([, m]) => m.amount),
       spent: -sum(tx.filter(t => t.amount < 0), t => t.amount) + sum(marks.filter(([, m]) => !m.income), ([, m]) => m.amount),
       expected: sum(due.filter(o => o.kind === 'income'), o => o.amount),
-      toPay: sum(due.filter(o => o.kind !== 'income'), o => o.amount) + (month === today.slice(0, 7) ? sum(arrears(state, today), o => o.amount) : 0)
+      toPay: sum(due.filter(o => o.kind !== 'income'), o => o.amount)
     };
   }
 
@@ -154,14 +156,16 @@
     const a = agenda(state, today, horizon);
     const incomes = a.income.filter(o => o.date >= today);
     const next = incomes[0] || null;
-    const pays = [...a.late, ...a.today, ...a.week, ...a.later];
+    // Old missed amounts are shown apart: they have no agreed date, and would hide what this month looks like.
+    const pays = [...a.late, ...a.today, ...a.week, ...a.later].filter(o => !o.past), behind = sum(a.late.filter(o => o.past), o => o.amount);
     const end = next ? next.date : addDays(today, horizon + 1);
     const before = pays.filter(o => o.date < end || (next && next.date === today && o.date <= today));
     const net = o => o.amount - (o.saved || 0); // the rest is already in savings
     const due = sum(before, net), aside = sum(pots(state, today), p => p.now);
-    const res = { balance: start, next, due, aside, dueCount: before.length, days: next ? Math.max(1, daysBetween(today, next.date)) : horizon, free: null, short: null };
+    const days = next ? Math.max(1, daysBetween(today, next.date)) : horizon, everyday = Math.round(sum(state.items.filter(i => i.kind === 'budget'), i => perMonth(i)) * 12 / 365 * days);
+    const res = { balance: start, next, due, aside, behind, everyday, dueCount: before.length, days, free: null, short: null };
     if (start === null) return res;
-    res.free = start - due - aside;
+    res.free = start - due - aside - everyday;
     let run = start;
     const flow = [...pays.map(o => ({ d: o.date < today ? today : o.date, v: -net(o), o })), ...incomes.map(o => ({ d: o.date, v: o.amount, o }))]
       .sort((x, y) => x.d.localeCompare(y.d) || y.v - x.v);
@@ -216,11 +220,22 @@
     delete s.marks[id]; return s;
   }
 
+  // What something costs or brings in per month on average.
+  const PER_MONTH = { monthly: 1, weekly: 52 / 12, biweekly: 26 / 12, quarterly: 1 / 3, yearly: 1 / 12, once: 0 };
+  const perMonth = i => i.amount * (PER_MONTH[i.freq] ?? 1);
+  function plan(state) {
+    const of = k => state.items.filter(i => i.kind === k), total = l => Math.round(sum(l, perMonth)), debts = liveDebts(state);
+    const p = { income: of('income'), bills: of('bill'), everyday: of('budget'), debts };
+    Object.assign(p, { in: total(p.income), billsOut: total(p.bills), everydayOut: total(p.everyday), debtsOut: sum(debts, d => Math.min(d.min, d.balance)), owed: sum(debts, d => d.balance), missed: sum(p.bills, i => i.behind || 0) });
+    p.out = p.billsOut + p.everydayOut + p.debtsOut; p.left = p.in - p.out;
+    return p;
+  }
+
   /* Payoff plan. Minimums first, extra to one target, freed payments roll over. */
   function payoff(debts, extra, strategy) {
     const d = debts.map(x => ({ id: x.id, name: x.name, balance: x.balance, apr: x.apr, min: x.min, done: null }));
     const pool = sum(d, x => x.min) + extra;
-    const growing = d.filter(x => x.balance > 0 && Math.round(x.balance * x.apr / 1200) >= x.min)
+    const growing = d.filter(x => x.balance > 0 && x.apr > 0 && Math.round(x.balance * x.apr / 1200) >= x.min)
       .map(x => ({ id: x.id, name: x.name, interest: Math.round(x.balance * x.apr / 1200), min: x.min }));
     const rows = []; let interest = 0;
     while (d.some(x => x.balance > 0)) {
@@ -399,5 +414,5 @@
     return s;
   }
 
-  return { arrears, ranking, setLevel, moveUp, lateLevel, pots, savesUp, allocated, putAside, pay, unpay, toSort, groupFor, applySort, nextDate, addDays, addMonths, daysBetween, monthStart, monthEnd, datesFor, emptyState, debtBalance, liveDebts, orderDebts, occurrences, agenda, monthSummary, balanceNow, runway, payoff, payee, categorise, CATEGORIES, reviewImport, applyImport, findRegulars, countsAsCash };
+  return { plan, perMonth, arrears, ranking, setLevel, moveUp, lateLevel, pots, savesUp, allocated, putAside, pay, unpay, toSort, groupFor, applySort, nextDate, addDays, addMonths, daysBetween, monthStart, monthEnd, datesFor, emptyState, debtBalance, liveDebts, orderDebts, occurrences, agenda, monthSummary, balanceNow, runway, payoff, payee, categorise, CATEGORIES, reviewImport, applyImport, findRegulars, countsAsCash };
 });
