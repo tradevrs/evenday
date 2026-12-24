@@ -67,7 +67,7 @@
     const t = g === 0 ? 'Today' : g === 1 ? 'Tomorrow' : shortDate(o.date);
     return `<span class="when">${g <= 7 && o.kind !== 'income' ? `<mark>${t}</mark>` : t}</span>`;
   }
-  const dueRow = (o, num) => `<div class="row">${num ? `<span class="num">${num}</span>` : ''}<button class="what" data-act="open" data-id="${o.itemId}"><b>${esc(o.name)}</b>${o.mark ? `<span class="when">${o.kind === 'income' ? 'Arrived' : 'Paid'} ${shortDate(o.mark.date)}</span>` : whenLabel(o)}</button>
+  const dueRow = (o, num) => `<div class="row">${num ? `<span class="num">${num}</span>` : ''}<button class="what" data-act="${o.mark ? 'open' : 'due'}" data-id="${o.mark ? o.itemId : o.id}"><b>${esc(o.name)}</b>${o.mark ? `<span class="when">${o.kind === 'income' ? 'Arrived' : 'Paid'} ${shortDate(o.mark.date)}</span>` : whenLabel(o)}</button>
     <span class="amt n ${o.kind === 'income' ? 'in' : ''}">${o.kind === 'income' ? '+' : ''}${cash(o.amount)}${o.saved ? `<small class="soft">${cash(o.saved)} saved</small>` : ''}</span>
     <button class="tick ${o.mark ? 'done' : ''}" data-act="${o.mark ? 'unpay' : 'pay'}" data-id="${o.id}" aria-label="${o.mark ? 'Undo' : o.kind === 'income' ? 'Mark as arrived' : 'Mark as paid'}: ${esc(o.name)}">${o.mark ? 'Undo' : o.kind === 'income' ? 'Got it' : 'Mark paid'}</button></div>`;
   const group = (title, list) => list.length ? `<section><h2>${title}<span class="n">${cash(list.reduce((t, o) => t + o.amount, 0))}</span></h2>${list.map(o => dueRow(o)).join('')}</section>` : '';
@@ -146,20 +146,24 @@
       <section><h2>Activity</h2>${tx.map(txRow).join('') || '<p class="empty">Nothing recorded this month.</p>'}</section><section class="bare"><button class="btn" data-act="import">Import a statement</button></section>`;
   }
 
+  function debtState(d) {
+    const e = d.min && Core.planEnd(d.balance, d.apr, d.min, Core.nextOpen(S, d.id, today)?.date || today);
+    return d.min ? `${cash(d.min)} a month${e ? `, done ${monthName(e.last.slice(0, 7))}` : ''}` : d.offer ? `<mark>Idea: ${cash(d.offer.monthly)} a month, not agreed</mark>` : '<mark>No payment plan yet</mark>';
+  }
   // Everything entered so far, on one page.
   function planView() {
     const p = Core.plan(S), r = { round: 1 }, n = f => S.items.filter(f).length;
     const row = (i, sign = '') => `<div class="row"><button class="what" data-act="open" data-id="${i.id}"><b>${esc(i.name)}</b><span class="when">${i.freq === 'monthly' ? 'Every month' : `${cash(i.amount)} ${FREQ[i.freq].toLowerCase()}`}${i.behind ? ` <span class="when lt">${cash(i.behind)} behind</span>` : ''}${i.check ? ' <mark>Date to check</mark>' : ''}</span></button><span class="amt n ${sign ? 'in' : ''}">${i.freq === 'once' ? cash(i.amount) : sign + cash(Core.perMonth(i), i.freq === 'monthly' ? {} : r)}</span></div>`;
     const part = (title, total, list, empty, k, add) => `<section><h2>${title}<span class="n">${total}</span></h2>${list || `<p class="empty">${empty}</p>`}<button class="btn alt" data-act="new" data-k="${k}" style="margin:8px 0 10px">${add}</button></section>`;
     const by = l => [...l].sort((a, b) => Core.perMonth(b) - Core.perMonth(a)), unsorted = Core.toSort(S).length;
-    const todo = [!p.income.length && ['Which income comes every month', unsorted ? 'sort' : 'new', 'income'], ...S.items.filter(i => i.check).map(i => [`When ${esc(i.name)} is due`, 'open', i.id]), ...p.debts.filter(d => !d.min).map(d => [`What you can pay each month on ${esc(d.name)}`, 'open', d.id]),
+    const todo = [!p.income.length && ['Which income comes every month', unsorted ? 'sort' : 'new', 'income'], ...S.items.filter(i => i.check).map(i => [`When ${esc(i.name)} is due`, 'date', i.id]), ...p.debts.filter(d => d.check === 'details').map(d => [`Check the details of ${esc(d.name)}`, 'open', d.id]), ...p.debts.filter(d => !d.min).map(d => [`${d.offer ? 'Get an answer on the' : 'Ask for a'} payment plan: ${esc(d.name)}`, 'plan', d.id]),
       !n(i => i.kind === 'bill' && i.freq === 'yearly') && ['Yearly bills, such as car tax and insurance', 'new', 'yearly'], !S.savings && ['What’s in savings', 'savings']].filter(Boolean);
     return `<div class="hero"><div class="soft">${p.in ? (p.left < 0 ? 'Short each month' : 'Left each month') : 'Going out each month'}</div><div class="big n">${cash(p.in ? Math.abs(p.left) : p.out, r)}</div><div class="soft">${p.in ? `${cash(p.in, r)} in, ${cash(p.out, r)} out.` : 'Add your income to see what’s left.'}${p.owed + p.missed ? ` You owe ${cash(p.owed + p.missed)} on top.` : ''}</div></div>
       ${todo.length ? `<section><h2>Still missing<span class="n">${todo.length}</span></h2>${todo.map(([t, act, k]) => `<button class="stepline" data-act="${act}" ${k ? `data-k="${k}" data-id="${k}"` : ''}><i aria-hidden="true"></i><span>${t}</span></button>`).join('')}</section>` : ''}
       ${part('Money in', p.in ? cash(p.in, r) + ' a month' : '', by(p.income).map(i => row(i, '+')).join(''), 'Nothing yet.', 'income', 'Add income')}
       ${part('Bills', cash(p.billsOut, r) + ' a month', by(p.bills).map(i => row(i)).join(''), 'Nothing yet.', 'bill', 'Add a bill')}
       ${part('Everyday spending', cash(p.everydayOut, r) + ' a month', by(p.everyday).map(i => row(i)).join(''), 'Fuel, food and other things without a due date.', 'budget', 'Add everyday spending')}
-      ${part('Debts', cash(p.owed) + ' owed', p.debts.map(d => `<div class="row"><button class="what" data-act="open" data-id="${d.id}"><b>${esc(d.name)}</b><span class="when">${d.min ? `${cash(d.min)} a month` : '<mark>No monthly amount yet</mark>'}${d.behind ? ` <span class="when lt">${cash(Math.min(d.behind, d.balance))} behind</span>` : ''}</span></button><span class="amt n">${cash(d.balance)}</span></div>`).join(''), 'Nothing yet.', 'debt', 'Add a debt')}
+      ${part('Debts', cash(p.owed) + ' owed', p.debts.map(d => `<div class="row"><button class="what" data-act="open" data-id="${d.id}"><b>${esc(d.name)}</b><span class="when">${debtState(d)}${d.behind ? ` <span class="when lt">${cash(Math.min(d.behind, d.balance))} behind</span>` : ''}${d.check === 'details' ? ' <mark>Details to check</mark>' : ''}</span></button><span class="amt n">${cash(d.balance)}</span>${d.agreed ? '' : `<button class="tick" data-act="plan" data-id="${d.id}" aria-label="Payment plan for ${esc(d.name)}">Plan</button>`}</div>`).join(''), 'Nothing yet.', 'debt', 'Add a debt')}
       <section class="bare"><button class="btn alt" data-act="order">Choose what gets paid first</button></section>`;
   }
 
@@ -179,7 +183,7 @@
       <div class="step"><button data-act="extra" data-n="-1" aria-label="Pay less extra">−</button><div><b class="n">${cash(extra)} extra a month</b><br><small class="soft">${diff || 'On top of the minimums'}</small></div><button data-act="extra" data-n="1" aria-label="Pay more extra">+</button></div>
       <div class="seg"><button data-act="strat" data-v="rate" aria-pressed="${strat === 'rate'}">Highest rate first</button><button data-act="strat" data-v="small" aria-pressed="${strat === 'small'}">Smallest first</button></div>
       ${changed ? '<button class="btn" data-act="useplan">Use this plan</button>' : ''}</section>
-      <section><h2>Your debts</h2>${order.map((d, i) => `<div class="row"><button class="what" data-act="open" data-id="${d.id}"><b>${esc(d.name)}</b><span class="when">${d.min ? `${d.apr}%, minimum ${cash(d.min)}` : 'No monthly amount yet'}${d.behind ? `, ${cash(d.behind)} behind` : ''}${i === 0 && extra ? ', gets the extra' : ''}${p.done[d.id] ? `<br>Gone ${my(at(p.done[d.id] - 1))}` : ''}</span></button><span class="amt n">${cash(d.balance)}</span></div>`).join('')}</section>
+      <section><h2>Your debts</h2>${order.map((d, i) => `<div class="row"><button class="what" data-act="open" data-id="${d.id}"><b>${esc(d.name)}</b><span class="when">${d.min ? `${d.apr}%, minimum ${cash(d.min)}` : d.offer ? `Idea: ${cash(d.offer.monthly)} a month, not agreed` : 'No payment plan yet'}${d.behind ? `, ${cash(d.behind)} behind` : ''}${i === 0 && extra ? ', gets the extra' : ''}${p.done[d.id] ? `<br>Gone ${my(at(p.done[d.id] - 1))}` : ''}</span></button><span class="amt n">${cash(d.balance)}</span></div>`).join('')}</section>
       ${p.never ? '' : `<section><h2>Month by month</h2><div class="scroll"><table><tr><th>Month</th>${order.map(d => `<th>${esc(d.name.length > 10 ? d.name.slice(0, 9) + '…' : d.name)}</th>`).join('')}<th>Owed</th></tr>${show.map((r, k) => `${k && r.i - show[k - 1].i > 1 ? `<tr><td colspan="${order.length + 2}" class="soft" style="text-align:left">${plural(r.i - show[k - 1].i - 1, 'month')} between</td></tr>` : ''}<tr class="${r.cleared.length ? 'clr' : ''}"><td>${my(at(r.i))}</td>${order.map(d => `<td class="n">${r.cleared.includes(d.id) ? 'Paid off' : r.pay[d.id] ? cash(r.pay[d.id], { round: 1 }) : ''}</td>`).join('')}<td class="n">${cash(r.owed, { round: 1 })}</td></tr>`).join('')}</table></div>
       <p class="soft small" style="padding-top:12px">An estimate. Update balances from your statements to keep it close. Not financial advice.</p></section>`}`;
   }
@@ -290,12 +294,41 @@
     const more = k === 'bill' && (it?.behind || it?.saved || (it?.freq || freq) !== 'monthly');
     draft = { form: 'item', k, id: it && it.id };
     open(it ? 'Edit ' + esc(it.name) : k === 'income' ? 'Regular income' : 'Regular bill', `${field('f-name', 'Name', it?.name, 'maxlength="60"')}${moneyField('f-amount', 'Amount', it?.amount)}${select('f-freq', 'How often', Object.entries(FREQ), it?.freq || freq)}
-      ${field('f-date', it ? 'First date' : k === 'income' ? 'Next date it arrives' : 'Next date it’s due', it?.start || today, 'type="date"')}${k === 'bill' ? `<label class="check"><input type="checkbox" id="f-ess" ${it?.essential ? 'checked' : ''}>Essential, such as rent or power</label><details ${more ? 'open' : ''}><summary>Behind on it, or saving up?</summary>${moneyField('f-behind', 'Behind by <small>(missed payments, not the next one)</small>', it?.behind || null)}<label class="check"><input type="checkbox" id="f-aside" ${it?.aside === false ? '' : 'checked'}>Put money aside each month, if it’s not a monthly bill</label>${moneyField('f-saved', 'Already in savings for this', it?.saved || null)}</details>` : ''}${ERR}<button class="btn" data-act="save">Save</button>${it ? '<button class="btn bad" data-act="remove">Remove</button>' : ''}`);
+      ${it ? dateLine(it) : field('f-date', k === 'income' ? 'Next date it arrives' : 'Next date it’s due', today, 'type="date"')}${k === 'bill' ? `<label class="check"><input type="checkbox" id="f-ess" ${it?.essential ? 'checked' : ''}>Essential, such as rent or power</label><details ${more ? 'open' : ''}><summary>Behind on it, or saving up?</summary>${moneyField('f-behind', 'Behind by <small>(missed payments, not the next one)</small>', it?.behind || null)}<label class="check"><input type="checkbox" id="f-aside" ${it?.aside === false ? '' : 'checked'}>Put money aside each month, if it’s not a monthly bill</label>${moneyField('f-saved', 'Already in savings for this', it?.saved || null)}</details>` : ''}${ERR}<button class="btn" data-act="save">Save</button>${it ? '<button class="btn bad" data-act="remove">Remove</button>' : ''}`);
   }
+  function dateLine(x) {
+    const o = Core.nextOpen(S, x.id, today); if (!o) return '';
+    return `<div class="note" style="display:flex;align-items:center;gap:10px"><span style="flex:1">${o.kind === 'income' ? 'Next arrives' : 'Next due'} <b>${shortDate(o.date)}</b>${x.check === 'date' ? '<br><small>Not sure yet</small>' : ''}</span><button type="button" class="tick" style="background:#fff" data-act="date" data-id="${o.id}">Change date</button></div>`;
+  }
+  function dateSheet(id) {
+    const o = id.includes('@') ? findOcc(id) : Core.nextOpen(S, id, today); if (!o) return;
+    const x = S.items.concat(S.debts).find(x => x.id === o.itemId), once = x.freq === 'once';
+    draft = { form: 'date', o };
+    open('Change the date', `<p class="soft">${esc(o.name)}, ${cash(o.amount)}. Now ${o.kind === 'income' ? 'expected' : 'due'} ${shortDate(o.date)}.</p>${field('f-date', 'New date', o.date, 'type="date"')}${once ? '' : `<label class="check"><input type="radio" name="f-all" value="1" ${x.check === 'date' ? 'checked' : ''}>This one and all later ones</label><label class="check"><input type="radio" name="f-all" value="" ${x.check === 'date' ? '' : 'checked'}>Only this one</label>`}${ERR}<button class="btn" data-act="save">Save date</button>`);
+  }
+  function dueSheet(id) {
+    const past = Core.arrears(S, today).find(o => o.id === id), o = past || findOcc(id); if (!o) return;
+    draft = { form: 'due' };
+    open(esc(o.name), `<p class="soft">${cash(o.amount)}, ${past ? 'behind' : `${o.kind === 'income' ? 'expected' : 'due'} ${shortDate(o.date)}`}</p><button class="btn" data-act="pay" data-id="${o.id}" data-shut="1">${o.kind === 'income' ? 'It arrived' : past ? 'I paid some or all of it' : 'Mark paid'}</button>${past ? `<button class="btn alt" data-act="plan" data-id="${o.itemId}">Pay it off in parts</button>` : `<button class="btn alt" data-act="date" data-id="${o.id}">Change the date</button>`}<button class="btn alt" data-act="open" data-id="${o.itemId}">Edit details</button>`);
+  }
+  /* A payment plan can be worked out first and marked as agreed later. */
+  function planSheet(id) {
+    const d = Core.liveDebts(S).find(d => d.id === id), i = S.items.find(i => i.id === id), owed = d ? d.balance : i?.behind; if (!owed) return;
+    const now = d?.offer || (d?.min ? { monthly: d.min, start: Core.nextOpen(S, d.id, today)?.date } : null);
+    draft = { form: 'plan', id, owed, apr: d?.apr || 0 };
+    open(d?.agreed ? 'Change the payment plan' : 'Payment plan', `<p class="soft">${esc(d ? d.name : i.name)}: ${cash(owed)} owed. Try an amount to see how long it takes.</p><div class="two">${moneyField('p-month', 'Pay each month', now?.monthly || null)}${field('p-date', 'First payment', now?.start || Core.addMonths(today, 1).slice(0, 7) + '-01', 'type="date"')}</div>
+      <div class="note" id="p-out" role="status"></div><label class="check"><input type="checkbox" id="p-ok" ${d?.agreed ? 'checked' : ''}>They’ve agreed to this</label><p class="soft small">Until it’s agreed, it’s saved as an idea and nothing counts as due.</p>${ERR}<button class="btn" data-act="save">Save</button>`);
+    planTry();
+  }
+  function planTry() {
+    const m = readMoney(val('p-month')), start = val('p-date'), e = m > 0 && start ? Core.planEnd(draft.owed, draft.apr, m, start) : null;
+    $('#p-out').textContent = !(m > 0) ? 'Type a monthly amount.' : !start ? 'Choose the first payment date.' : !e ? 'This amount doesn’t cover the interest.' : `${plural(e.payments, 'payment')}, the last in ${monthName(e.last.slice(0, 7))}.${e.interest ? ` About ${cash(e.interest)} interest.` : ''}`;
+  }
+
   function debtForm(d) {
     draft = { form: 'debt', id: d && d.id };
     open(d ? 'Edit ' + esc(d.name) : 'Add a debt', `${field('f-name', 'Nickname <small>(no card or account numbers)</small>', d?.name, 'maxlength="40"')}${moneyField('f-amount', 'Balance owed now', d ? Core.debtBalance(S, d) : null)}<div class="two">${field('f-apr', 'Yearly interest %', d?.apr ?? '', 'inputmode="decimal"')}${moneyField('f-min', 'Minimum a month', d?.min || null)}</div>
-      ${field('f-date', d ? 'First payment date' : 'Next payment date', d?.start || today, 'type="date"')}<p class="soft small" style="margin-top:8px">Leave interest and the monthly amount empty if you don’t know them or nothing is agreed yet.</p>${moneyField('f-behind', 'Behind by <small>(missed payments, not the next one)</small>', d?.behind || null)}${ERR}<button class="btn" data-act="save">Save</button>${d ? '<button class="btn bad" data-act="remove">Remove</button>' : ''}`);
+      ${d ? (d.min ? dateLine(d) : '') : field('f-date', 'Next payment date', today, 'type="date"')}<p class="soft small" style="margin-top:8px">Leave interest and the monthly amount empty if you don’t know them or nothing is agreed yet.</p>${moneyField('f-behind', 'Behind by <small>(missed payments, not the next one)</small>', d?.behind || null)}${field('f-note', 'Notes <small>(who to call, what was said)</small>', d?.note, 'maxlength="200"')}${d ? `<label class="check"><input type="checkbox" id="f-sure" ${d.check === 'details' ? '' : 'checked'}>I’ve checked these details</label>` : ''}${ERR}<button class="btn" data-act="save">Save</button>${d ? `<button class="btn alt" data-act="plan" data-id="${d.id}">${d.agreed ? 'Change the payment plan' : 'Payment plan'}</button>` : ''}${d ? '<button class="btn bad" data-act="remove">Remove</button>' : ''}`);
   }
   function budgetForm(b) {
     draft = { form: 'budget', id: b && b.id };
@@ -335,6 +368,13 @@
     if (f === 'balance') { if (amount === null) return problem('Type the balance as a number.'); const v = $('#f-neg').checked ? -Math.abs(amount) : amount; if (commit(edit(s => { s.balance = { amount: v, date: today, at: Date.now() }; }), 'Balance saved')) close(); return; }
     if (f === 'settings') { if (commit(edit(s => { s.currency = val('f-cur'); s.dateOrder = val('f-order'); }), 'Settings saved', false)) close(); return; }
     if (f === 'txedit') { const cat = val('f-cat'), rule = $('#f-rule').checked; if (commit(edit(s => { const t = s.tx.find(t => t.id === draft.id); if (!t) return; const p = Core.payee(t.desc); t.cat = cat; if (rule && p) { s.rules[p] = cat; for (const x of s.tx) if (Core.payee(x.desc) === p) x.cat = cat; } }), 'Category saved')) close(); return; }
+    if (f === 'date') { if (!date) return problem('Choose a date.'); const all = sheet.querySelector('[name=f-all]:checked')?.value === '1' || !sheet.querySelector('[name=f-all]'); if (commit(Core.moveDue(S, draft.o, date, all), 'Date changed')) close(); return; }
+    if (f === 'plan') {
+      const monthly = readMoney(val('p-month')), start = val('p-date'), agreed = $('#p-ok').checked;
+      if (!(monthly > 0)) return problem('Type what you’d pay each month.'); if (!start) return problem('Choose the first payment date.');
+      if (!Core.planEnd(draft.owed, draft.apr, monthly, start)) return problem('This amount doesn’t cover the interest, so the debt would never be paid off.');
+      if (commit(Core.setPlan(S, draft.id, { monthly: Math.min(monthly, draft.owed), start, agreed }, newId, today, Date.now()), agreed ? 'Payment plan started' : 'Idea saved')) close(); return;
+    }
     if (f === 'savings') { if (amount === null || amount < 0) return problem('Type the balance as a number.'); if (commit(edit(s => { s.savings = { amount, date: today }; }), 'Savings saved')) close(); return; }
     if (!amount || amount < 0) return problem('Type an amount above zero.');
     if (f === 'budget') { if (!name) return problem('Give it a name.'); if (commit(edit(s => { const v = { name, amount, freq: val('f-freq'), kind: 'budget' }, o = s.items.find(i => i.id === draft.id); if (o) Object.assign(o, v); else s.items.push({ id: newId(), ...v }); }), 'Saved')) close(); return; }
@@ -343,16 +383,16 @@
     const extraMoney = id => !$('#' + id) || !val(id) ? 0 : readMoney(val(id)), behind = extraMoney('f-behind'), saved = extraMoney('f-saved');
     if (behind === null || behind < 0) return problem('Type what you’re behind by as a number, or leave it empty.');
     if (saved === null || saved < 0) return problem('Type what’s saved as a number, or leave it empty.');
-    if (!date) return problem('Choose a date.');
+    if (!date && !draft.id) return problem('Choose a date.');
     let next;
     if (f === 'tx') { const got = draft.k === 'got', cat = got ? 'Income' : val('f-cat'); next = edit(s => s.tx.push({ id: newId(), date, desc: name || (got ? 'Money received' : cat), amount: got ? amount : -amount, cat, src: 'bank', link: null, at: Date.now() })); }
     else if (!name) return problem('Give it a name.');
-    else if (f === 'item') next = edit(s => { const v = { name, amount, freq: val('f-freq'), start: date, check: null, kind: draft.k, essential: !!$('#f-ess')?.checked, ...(draft.k === 'bill' ? { behind, saved, aside: $('#f-aside').checked } : {}) }; const o = s.items.find(i => i.id === draft.id); if (o) Object.assign(o, v); else s.items.push({ id: newId(), ...v }); });
+    else if (f === 'item') next = edit(s => { const v = { name, amount, freq: val('f-freq'), ...(date ? { start: date } : {}), kind: draft.k, essential: !!$('#f-ess')?.checked, ...(draft.k === 'bill' ? { behind, saved, aside: $('#f-aside').checked } : {}) }; const o = s.items.find(i => i.id === draft.id); if (o) Object.assign(o, v); else s.items.push({ id: newId(), ...v }); });
     else {
       const aprText = val('f-apr').replace(',', '.'), apr = Number(aprText), min = val('f-min') ? readMoney(val('f-min')) : 0;
       if (!(apr >= 0 && apr < 1000)) return problem('Type the yearly interest rate as a number, or leave it empty.');
       if (min === null || min < 0) return problem('Type the monthly payment as a number, or leave it empty.');
-      next = edit(s => { const v = { name, balance: amount, apr, min, behind, start: date, balanceDate: today, balanceAt: Date.now() }, o = s.debts.find(d => d.id === draft.id); if (o) { if (Core.debtBalance(S, o) === amount) { delete v.balance; delete v.balanceDate; delete v.balanceAt; } Object.assign(o, v); } else s.debts.push({ id: newId(), ...v }); });
+      next = edit(s => { const v = { name, balance: amount, apr, min, behind, note: val('f-note'), check: $('#f-sure') && !$('#f-sure').checked ? 'details' : null, ...(date ? { start: date } : {}), balanceDate: today, balanceAt: Date.now() }, o = s.debts.find(d => d.id === draft.id); if (o) { if (Core.debtBalance(S, o) === amount) { delete v.balance; delete v.balanceDate; delete v.balanceAt; } Object.assign(o, v); } else s.debts.push({ id: newId(), ...v }); });
     }
     if (commit(next, 'Saved')) close();
   }
@@ -472,7 +512,7 @@
     return `Account;Sample 000000000000\n\nDate;Description;Money out;Money in;Balance\n${[[-61, 'STREAMBOX TV', '11,99', ''], [-46, 'PAYROLL SAMPLE CO', '', '2.400,00'], [-31, 'STREAMBOX TV', '11,99', ''], [-12, 'CORNER SUPERMARKET 0231', '52,75', ''], [-2, 'GYM CLUB DIRECT DEBIT', '30,00', ''], [-1, 'STREAMBOX TV', '11,99', ''], [0, 'CAFE CENTRAL', '6,40', '']].map(([n, t, o, i], k) => [d(n), t, o, i, k === 6 ? '943,60' : ''].join(';')).join('\n')}\n`;
   }
 
-  const findOcc = id => Core.occurrences(S, Core.addDays(id.split('@')[1], 1)).find(o => o.id === id);
+  const findOcc = id => Core.occurrences(S, Core.addDays(id.split('@')[1], 400)).find(o => o.id === id);
   const start = () => { S = Core.emptyState(); store.save(KEY, S); if (navigator.storage?.persist) navigator.storage.persist().catch(() => {}); render(); };
   const ACT = {
     start() { start(); addMenu(); }, 'start-import'() { start(); importStart(); },
@@ -483,7 +523,8 @@
     new(b) { const k = b.dataset.k; k === 'debt' ? debtForm() : k === 'budget' ? budgetForm() : k === 'yearly' ? itemForm('bill', null, 'yearly') : k === 'bill' || k === 'income' ? itemForm(k) : txForm(k); },
     open(b) { const it = S.items.find(i => i.id === b.dataset.id); it ? it.kind === 'budget' ? budgetForm(it) : itemForm(it.kind, it) : debtForm(S.debts.find(d => d.id === b.dataset.id)); },
     tx(b) { txEdit(S.tx.find(t => t.id === b.dataset.id)); },
-    pay(b) { const past = Core.arrears(S, today).find(o => o.id === b.dataset.id); if (past) return paySheet(past); const o = findOcc(b.dataset.id); commit(Core.pay(S, o, o.amount, today, newId, Date.now()), `${o.name} marked as ${o.kind === 'income' ? 'arrived' : 'paid'}`); },
+    due(b) { dueSheet(b.dataset.id); }, date(b) { dateSheet(b.dataset.id); }, plan(b) { planSheet(b.dataset.id); },
+    pay(b) { const past = Core.arrears(S, today).find(o => o.id === b.dataset.id); if (past) return paySheet(past); if (b.dataset.shut) close(); const o = findOcc(b.dataset.id); commit(Core.pay(S, o, o.amount, today, newId, Date.now()), `${o.name} marked as ${o.kind === 'income' ? 'arrived' : 'paid'}`); },
     unpay(b) { commit(Core.unpay(S, b.dataset.id), 'Back on the list'); },
     unlink() { const t = S.tx.find(t => t.id === draft.id); if (commit(Core.unpay(S, t.link), 'Back on the list')) close(); },
     undo() { if (!before) return; const next = Sync.apply(S, before); if (persist(S, next)) { S = next; before = null; $('#toast').innerHTML = ''; render(); } },
@@ -532,6 +573,7 @@
     else if (/^r\d+-date$/.test(e.target.id)) e.target.dataset.set = '1';
     else if (/^r\d+-freq$/.test(e.target.id)) { const i = e.target.id.match(/\d+/)[0], d = $(`#r${i}-date`); if (!d.dataset.set) d.value = Core.nextDate(draft.groups[i].last, e.target.value, today); }
     });
+  sheet.addEventListener('input', e => { if (e.target.id === 'p-month' || e.target.id === 'p-date') planTry(); });
   sheet.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.tagName === 'INPUT' && sheet.querySelector('[data-act=save]')) { e.preventDefault(); save(); } });
   document.addEventListener('visibilitychange', () => { if (!document.hidden && localDay() !== today && !sheet.open) render(); });
   addEventListener('storage', e => { if ((demo || !A.live) && e.key === (demo ? DEMO : KEY) && !sheet.open) { S = store.load(e.key); before = null; render(); } });

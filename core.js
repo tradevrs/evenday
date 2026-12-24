@@ -57,11 +57,16 @@
   }
 
   // Every payment and income from its first date to `to`, paid or not.
+  // A payment moved once keeps the id of its first date, so marks still find it.
   function occurrences(state, to) {
+    return allOccurrences(state, addDays(to, 70)).filter(o => o.date <= to);
+  }
+  const movedTo = (x, d) => (x.moves && x.moves[d]) || d;
+  function allOccurrences(state, to) {
     const out = [];
     const push = (item, kind, date, amount, essential) => {
       const id = item.id + '@' + date, mark = state.marks[id] || null;
-      out.push({ id, itemId: item.id, name: item.name, kind, date, essential, mark, match: item.match || null, level: item.level || null, check: item.check || null, amount: mark ? mark.amount : amount });
+      out.push({ id, itemId: item.id, name: item.name, kind, date: mark ? date : movedTo(item, date), essential, mark, match: item.match || null, level: item.level || null, check: item.check || null, amount: mark ? mark.amount : amount });
     };
     for (const it of state.items) {
       if (it.kind === 'budget') continue; // everyday spending has no due date
@@ -173,12 +178,43 @@
     return res;
   }
 
+  const byId = (s, id) => s.items.concat(s.debts).find(x => x.id === id);
+  // The next payment that isn't paid yet, late ones first.
+  const nextOpen = (state, id, today) => occurrences(state, addMonths(today, 13)).filter(o => o.itemId === id && !o.mark && o.amount > 0).sort((a, b) => a.date.localeCompare(b.date)).find(o => o.date >= today) || null;
+  // Move one payment, or that one and all later ones. Anything missed before it is kept as an amount behind.
+  function moveDue(state, o, date, all) {
+    const s = structuredClone(state), x = byId(s, o.itemId), first = o.id.split('@')[1];
+    x.check = x.check === 'date' ? null : x.check || null;
+    if (!all) { x.moves = { ...(x.moves || {}), [first]: date }; if (date === first) delete x.moves[first]; return s; }
+    if (o.kind !== 'income') x.behind = (x.behind || 0) + sum(allOccurrences(state, first).filter(p => p.itemId === x.id && !p.mark && p.id.split('@')[1] < first), p => p.amount);
+    x.start = date; x.moves = {};
+    return s;
+  }
+
+  /* Payment plans. Nothing counts as due until the other side has agreed. */
+  function planEnd(balance, apr, monthly, start) {
+    let left = balance, n = 0, interest = 0;
+    while (left > 0 && n < 600) { const i = Math.round(left * apr / 1200); interest += i; left += i; left -= Math.min(left, monthly); n++; }
+    return left > 0 ? null : { payments: n, interest, last: addMonths(start, n - 1) };
+  }
+  function setPlan(state, id, plan, newId, today, now) {
+    const s = structuredClone(state); let d = s.debts.find(d => d.id === id);
+    if (!d) { // missed payments on a regular bill become a debt of their own
+      const i = s.items.find(i => i.id === id);
+      d = { id: newId(), name: i.name + ', missed payments', balance: i.behind, behind: i.behind, apr: 0, min: 0, level: i.level || null, start: plan.start, balanceDate: today, balanceAt: now };
+      i.behind = 0; s.debts.push(d);
+    }
+    if (plan.agreed) { Object.assign(d, { min: plan.monthly, start: plan.start, moves: {}, behind: 0, offer: null, agreed: today }); }
+    else d.offer = { monthly: plan.monthly, start: plan.start };
+    return s;
+  }
+
   /* Saving up for bills that don't come every month */
   const savesUp = i => i.kind === 'bill' && ['yearly', 'quarterly', 'once'].includes(i.freq) && i.aside !== false;
   function pots(state, today) {
     const month = today.slice(0, 7), out = [];
     for (const i of state.items.filter(savesUp)) {
-      const date = datesFor(i, addMonths(today, i.freq === 'once' ? 120 : 13)).find(d => d >= today && !state.marks[i.id + '@' + d]);
+      const date = datesFor(i, addMonths(today, i.freq === 'once' ? 120 : 13)).filter(d => !state.marks[i.id + '@' + d]).map(d => movedTo(i, d)).find(d => d >= today);
       if (!date) continue;
       const saved = i.saved || 0, put = i.put && i.put.month === month ? i.put.amount : 0;
       const months = Math.max(1, (+date.slice(0, 4) - +today.slice(0, 4)) * 12 + +date.slice(5, 7) - +today.slice(5, 7));
@@ -414,5 +450,5 @@
     return s;
   }
 
-  return { plan, perMonth, arrears, ranking, setLevel, moveUp, lateLevel, pots, savesUp, allocated, putAside, pay, unpay, toSort, groupFor, applySort, nextDate, addDays, addMonths, daysBetween, monthStart, monthEnd, datesFor, emptyState, debtBalance, liveDebts, orderDebts, occurrences, agenda, monthSummary, balanceNow, runway, payoff, payee, categorise, CATEGORIES, reviewImport, applyImport, findRegulars, countsAsCash };
+  return { nextOpen, moveDue, planEnd, setPlan, plan, perMonth, arrears, ranking, setLevel, moveUp, lateLevel, pots, savesUp, allocated, putAside, pay, unpay, toSort, groupFor, applySort, nextDate, addDays, addMonths, daysBetween, monthStart, monthEnd, datesFor, emptyState, debtBalance, liveDebts, orderDebts, occurrences, agenda, monthSummary, balanceNow, runway, payoff, payee, categorise, CATEGORIES, reviewImport, applyImport, findRegulars, countsAsCash };
 });
