@@ -39,7 +39,7 @@
 
   const emptyState = () => ({
     version: 1, currency: '', dateOrder: 'dmy', balance: null, extra: 0, strategy: 'rate',
-    items: [], debts: [], tx: [], marks: {}, rules: {}, dismissed: [], savings: null, order: []
+    items: [], debts: [], tx: [], marks: {}, rules: {}, dismissed: [], savings: null, order: [], asks: []
   });
 
   function debtBalance(state, debt) {

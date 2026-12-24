@@ -1,5 +1,5 @@
 // Keeps the app itself available offline. It never stores your figures.
-const CACHE = 'evenday-7', SDK = 'evenday-sdk', SDK_URL = 'https://www.gstatic.com/firebasejs/';
+const CACHE = 'evenday-8', SDK = 'evenday-sdk', SDK_URL = 'https://www.gstatic.com/firebasejs/';
 const FILES = ['./', 'index.html', 'styles.css', 'config.js', 'core.js', 'csv.js', 'pdfread.js', 'sync.js', 'cloud.js', 'app.js', 'icon.svg', 'icon-192.png', 'manifest.webmanifest'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES))); self.skipWaiting(); });
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x.startsWith('evenday-') && x !== CACHE && x !== SDK).map(x => caches.delete(x)))).then(() => self.clients.claim())));

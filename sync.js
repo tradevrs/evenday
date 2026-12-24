@@ -4,7 +4,7 @@
   if (typeof module === 'object' && module.exports) module.exports = make(require('./core.js'));
   else root.Sync = make(root.Core);
 })(typeof self !== 'undefined' ? self : this, function (Core) {
-  const LISTS = ['tx', 'items', 'debts'], FIELDS = ['version', 'currency', 'dateOrder', 'balance', 'extra', 'strategy', 'rules', 'dismissed', 'savings', 'order'];
+  const LISTS = ['tx', 'items', 'debts'], FIELDS = ['version', 'currency', 'dateOrder', 'balance', 'extra', 'strategy', 'rules', 'dismissed', 'savings', 'order', 'asks'];
   const KINDS = ['tx', 'items', 'debts', 'settings', 'marks'];
   const tidy = v => v === undefined ? null : JSON.parse(JSON.stringify(v));
   // Firestore returns keys in its own order, so compare with sorted keys.

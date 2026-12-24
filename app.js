@@ -87,7 +87,7 @@
     const nothing = !S.items.length && !S.debts.length;
     return hero + (r.short ? `<div class="alert" role="alert"><b>${cash(r.short.amount)} short on ${shortDate(r.short.date)}</b><br>${esc(r.short.name)} is the payment that runs over. Money that hasn’t arrived on time isn’t counted.</div>` : '')
       + flow(Core.monthSummary(S, today.slice(0, 7), today))
-      + first + setup
+      + first + asksCard(false) + setup
       + (unsorted && !setup ? `<section><h2>Which payments repeat?</h2><p class="soft">${plural(unsorted, 'name')} from your statements still to sort. Regular ones then show up here before they’re due.</p><button class="btn alt" data-act="sort" style="margin:12px 0 10px">Sort them</button></section>` : '')
       + (suggestions.length ? `<section><h2>Looks regular</h2>${suggestions.slice(0, 6).map((s, i) => `<div class="row"><div class="what"><b>${esc(s.name)}</b><span class="when">${FREQ[s.freq]}, seen ${s.seen} times</span><br><button class="when" data-act="dismiss" data-i="${i}" style="min-height:36px;text-decoration:underline">Not regular</button></div><span class="amt n ${s.kind === 'income' ? 'in' : ''}">${s.kind === 'income' ? '+' : ''}${cash(s.amount)}</span><button class="tick" data-act="accept" data-i="${i}" aria-label="Add ${esc(s.name)} as regular">Add</button></div>`).join('')}</section>` : '')
       + group('Today', a.today) + group('Next 7 days', a.week)
@@ -110,6 +110,20 @@
     const done = steps.filter(s => s[1]).length; if (done === steps.length) return '';
     return `<section><h2>Set up Evenday<span class="n">${done} of ${steps.length}</span></h2>${steps.map(([t, ok, act, k]) => `<button class="stepline" data-act="${act}" ${k ? `data-k="${k}"` : ''}><i class="${ok ? 'ok' : ''}" aria-hidden="true">${ok ? '✓' : ''}</i><span>${t}${ok ? '<span class="sr">, done</span>' : ''}</span></button>`).join('')}<button class="stepline soft" data-act="hide-setup">Hide this list</button></section>`;
   }
+  /* Questions left for the person, kept with their figures: { id, q, hint, a, act, ref } */
+  function asksCard(full) {
+    const open = S.asks.filter(k => !k.a), done = S.asks.filter(k => k.a); if (!open.length && !(full && done.length)) return '';
+    const line = k => `<button class="stepline" data-act="ask" data-id="${k.id}"><i class="${k.a ? 'ok' : ''}" aria-hidden="true">${k.a ? '✓' : ''}</i><span>${esc(k.q)}${k.a ? `<br><small class="soft">${esc(k.a)}</small>` : ''}</span></button>`;
+    return `<section><h2>Questions for you<span class="n">${open.length ? `${open.length} left` : 'All answered'}</span></h2>${full ? open.map(line).join('') : `<p class="soft">Short answers are fine. Skip any you don’t know yet.</p><button class="btn alt" data-act="asks" style="margin:12px 0 10px">Answer them</button>`}
+      ${full && done.length ? `<details><summary>Answered (${done.length})</summary>${done.map(line).join('')}</details>` : ''}</section>`;
+  }
+  function askSheet(id) {
+    const k = S.asks.find(k => k.id === id); if (!k) return;
+    draft = { form: 'ask', id }; const left = S.asks.filter(x => !x.a && x.id !== id).length;
+    open('Your answer', `<p style="font-weight:600">${esc(k.q)}</p>${k.hint ? `<p class="soft" style="margin-top:6px">${esc(k.hint)}</p>` : ''}<label>Answer<textarea id="f-text" rows="3" maxlength="600">${esc(k.a || '')}</textarea></label>${ERR}<button class="btn" data-act="save">${left ? 'Save and go to the next' : 'Save'}</button>${k.act ? `<button class="btn alt" data-act="${esc(k.act)}" data-id="${esc(k.ref || '')}">Fill it in directly instead</button>` : ''}${left ? '<button class="btn alt" data-act="ask-skip">Skip for now</button>' : ''}`);
+  }
+  // The next open question after this one, going round once.
+  function nextAsk(id) { const i = S.asks.findIndex(k => k.id === id), l = [...S.asks.slice(i + 1), ...S.asks.slice(0, i)].find(k => !k.a); l ? askSheet(l.id) : close(); }
   function savingsView() {
     const pots = Core.pots(S, today), given = Core.allocated(S), total = S.savings ? S.savings.amount : null, free = total === null ? null : total - given;
     return `<div class="hero"><div class="soft">In savings</div><div class="big n">${total === null ? '–' : cash(total, { round: 1 })}</div><div class="soft">${total === null ? 'Add your savings balance, then see what each part of it is for.' : free < 0 ? `${cash(-free)} more is set aside below than is in the account.` : `${cash(given)} is set aside below. ${cash(free)} isn’t for anything yet.`}</div><button data-act="savings">${total === null ? 'Add savings balance' : 'Update balance'}</button></div>
@@ -159,6 +173,7 @@
     const todo = [!p.income.length && ['Which income comes every month', unsorted ? 'sort' : 'new', 'income'], ...S.items.filter(i => i.check).map(i => [`When ${esc(i.name)} is due`, 'date', i.id]), ...p.debts.filter(d => d.check === 'details').map(d => [`Check the details of ${esc(d.name)}`, 'open', d.id]), ...p.debts.filter(d => !d.min).map(d => [`${d.offer ? 'Get an answer on the' : 'Ask for a'} payment plan: ${esc(d.name)}`, 'plan', d.id]),
       !n(i => i.kind === 'bill' && i.freq === 'yearly') && ['Yearly bills, such as car tax and insurance', 'new', 'yearly'], !S.savings && ['What’s in savings', 'savings']].filter(Boolean);
     return `<div class="hero"><div class="soft">${p.in ? (p.left < 0 ? 'Short each month' : 'Left each month') : 'Going out each month'}</div><div class="big n">${cash(p.in ? Math.abs(p.left) : p.out, r)}</div><div class="soft">${p.in ? `${cash(p.in, r)} in, ${cash(p.out, r)} out.` : 'Add your income to see what’s left.'}${p.owed + p.missed ? ` You owe ${cash(p.owed + p.missed)} on top.` : ''}</div></div>
+      ${asksCard(true)}
       ${todo.length ? `<section><h2>Still missing<span class="n">${todo.length}</span></h2>${todo.map(([t, act, k]) => `<button class="stepline" data-act="${act}" ${k ? `data-k="${k}" data-id="${k}"` : ''}><i aria-hidden="true"></i><span>${t}</span></button>`).join('')}</section>` : ''}
       ${part('Money in', p.in ? cash(p.in, r) + ' a month' : '', by(p.income).map(i => row(i, '+')).join(''), 'Nothing yet.', 'income', 'Add income')}
       ${part('Bills', cash(p.billsOut, r) + ' a month', by(p.bills).map(i => row(i)).join(''), 'Nothing yet.', 'bill', 'Add a bill')}
@@ -368,6 +383,7 @@
     if (f === 'balance') { if (amount === null) return problem('Type the balance as a number.'); const v = $('#f-neg').checked ? -Math.abs(amount) : amount; if (commit(edit(s => { s.balance = { amount: v, date: today, at: Date.now() }; }), 'Balance saved')) close(); return; }
     if (f === 'settings') { if (commit(edit(s => { s.currency = val('f-cur'); s.dateOrder = val('f-order'); }), 'Settings saved', false)) close(); return; }
     if (f === 'txedit') { const cat = val('f-cat'), rule = $('#f-rule').checked; if (commit(edit(s => { const t = s.tx.find(t => t.id === draft.id); if (!t) return; const p = Core.payee(t.desc); t.cat = cat; if (rule && p) { s.rules[p] = cat; for (const x of s.tx) if (Core.payee(x.desc) === p) x.cat = cat; } }), 'Category saved')) close(); return; }
+    if (f === 'ask') { const a = val('f-text'), id = draft.id; if (!a) return problem('Type an answer, or skip it.'); if (commit(edit(s => { const k = s.asks.find(k => k.id === id); if (k) k.a = a; }), 'Answer saved', false)) nextAsk(id); return; }
     if (f === 'date') { if (!date) return problem('Choose a date.'); const all = sheet.querySelector('[name=f-all]:checked')?.value === '1' || !sheet.querySelector('[name=f-all]'); if (commit(Core.moveDue(S, draft.o, date, all), 'Date changed')) close(); return; }
     if (f === 'plan') {
       const monthly = readMoney(val('p-month')), start = val('p-date'), agreed = $('#p-ok').checked;
@@ -538,6 +554,7 @@
     dismiss(b) { const g = Core.findRegulars(S, today)[b.dataset.i]; commit(edit(s => s.dismissed.push(g.key)), 'Hidden'); },
     kind(b) { draft.kind = b.dataset.v; importStart(); }, choose() { pickFile('.pdf,.csv,.txt,.tsv,application/pdf,text/csv,text/plain', readStatement); }, choice: choose, sort: () => sortSheet(), 'save-sort'(b) { saveSort(!!b.dataset.rest); },
     repeat() { const t = S.tx.find(t => t.id === draft.id); if (t) sortSheet(Core.groupFor(S, t)); }, 'sample-csv'() { readFile(sampleCsv()); },
+    ask(b) { askSheet(b.dataset.id); }, 'ask-skip'() { nextAsk(draft.id); }, asks() { tab = 'money'; money = 'plan'; render(); scrollTo(0, 0); const k = S.asks.find(k => !k.a); if (k) askSheet(k.id); },
     order: orderSheet, savings: savingsForm, aside(b) { asideForm(b.dataset.id); }, 'hide-setup'() { commit(edit(s => s.dismissed.push('setup')), 'List hidden'); },
     level(b) { const { id, v } = b.dataset; if (commit(Core.setLevel(S, id, +v))) again(orderSheet); }, up(b) { if (commit(Core.moveUp(S, b.dataset.id, today))) again(orderSheet); },
     look(b) { wear(b.dataset.v); localStorage.setItem('evenday:look', look); sheet.querySelectorAll('.looks button').forEach(x => x.setAttribute('aria-pressed', x === b)); },
