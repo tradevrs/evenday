@@ -1,5 +1,5 @@
 /* Google sign-in and Firestore. Only used when config.js holds a Firebase config.
-   Data lives under users/{your id}/ and firestore.rules decides who may read it. */
+   Data lives under users/{your id}/, or users/{home}/ when several accounts share the same figures, and firestore.rules decides who may read it. */
 (function (root, make) {
   if (typeof module === 'object' && module.exports) module.exports = make(require('./sync.js'));
   else root.Cloud = make(root.Sync);
@@ -11,7 +11,7 @@
   };
 
   /* on: { user(user|null), state(state|null when the account is empty), status({pending, offline}), error(kind, error) } */
-  function create(sdk, config, keepOffline, on) {
+  function create(sdk, config, keepOffline, on, home = null) {
     const app = sdk.initializeApp(config), auth = sdk.getAuth(app);
     let db = null, uid = null, stops = [], seen = {}, waiting = 0, timer = null;
 
@@ -36,7 +36,7 @@
         seen[kind] = { docs, fromCache: snap.metadata.fromCache, pending: snap.metadata.hasPendingWrites }; emit();
       }, e => { if (failed) return; failed = true; stop(); on.error(e.code === 'permission-denied' ? 'denied' : 'read', e); }));
     }
-    sdk.onAuthStateChanged(auth, u => { stop(); uid = u ? u.uid : null; on.user(u ? { uid: u.uid, email: u.email } : null); if (u) listen(); });
+    sdk.onAuthStateChanged(auth, u => { stop(); uid = u ? home || u.uid : null; on.user(u ? { uid: u.uid, email: u.email } : null); if (u) listen(); });
 
     return {
       signIn() { const p = new sdk.GoogleAuthProvider(); p.setCustomParameters({ prompt: 'select_account' }); return sdk.signInWithPopup(auth, p); },

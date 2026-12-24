@@ -8,3 +8,6 @@ window.EVENDAY_FIREBASE = {
   projectId: 'evenday-a3d77',
   appId: '1:209389878978:web:a730a01e748f25777fc55b'
 };
+/* The folder that every allowed account opens, so they all see the same figures. It grants nothing by itself:
+   the rules in Firebase decide who gets in. Use null to give each account its own figures. */
+window.EVENDAY_HOME = 'gMNARh58a4dmYNydaYxyruN4fb43';

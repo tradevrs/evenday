@@ -1,12 +1,14 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Only one Google account, yours, can read or write, and only its own data.
-    // Until you replace PASTE_YOUR_USER_ID, nobody can.
-    match /users/{userId}/{document=**} {
+    // One set of figures, in the folder named after your user ID (also EVENDAY_HOME in config.js).
+    // You can open it, and so can one more Google account, by its verified email.
+    // Until you replace the placeholders, nobody can.
+    match /users/PASTE_YOUR_USER_ID/{document=**} {
       allow read, write: if request.auth != null
-                         && request.auth.uid == userId
-                         && request.auth.uid == 'PASTE_YOUR_USER_ID';
+                         && (request.auth.uid == 'PASTE_YOUR_USER_ID'
+                             || (request.auth.token.email == 'SECOND_ACCOUNT_EMAIL'
+                                 && request.auth.token.email_verified == true));
     }
     // Anything not listed here is refused.
   }

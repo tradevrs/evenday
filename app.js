@@ -242,7 +242,7 @@
           if (A.phase === 'paused' || (kind === 'unreachable' && A.live)) return;
           A.live = false; A.phase = kind === 'denied' ? 'denied' : 'unreachable'; if (sheet.open) close(); render();
         }
-      });
+      }, window.EVENDAY_HOME || null);
     }).catch(() => { A.phase = A.phase === 'loading' ? 'unreachable' : 'failed'; render(); });
   }
   let bannerTimer;
