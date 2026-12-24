@@ -39,7 +39,7 @@
 
   const emptyState = () => ({
     version: 1, currency: '', dateOrder: 'dmy', balance: null, extra: 0, strategy: 'rate',
-    items: [], debts: [], tx: [], marks: {}, rules: {}, dismissed: []
+    items: [], debts: [], tx: [], marks: {}, rules: {}, dismissed: [], savings: null, order: []
   });
 
   function debtBalance(state, debt) {
@@ -61,9 +61,12 @@
     const out = [];
     const push = (item, kind, date, amount, essential) => {
       const id = item.id + '@' + date, mark = state.marks[id] || null;
-      out.push({ id, itemId: item.id, name: item.name, kind, date, essential, mark, amount: mark ? mark.amount : amount });
+      out.push({ id, itemId: item.id, name: item.name, kind, date, essential, mark, match: item.match || null, level: item.level || null, amount: mark ? mark.amount : amount });
     };
-    for (const it of state.items) for (const d of datesFor(it, to)) push(it, it.kind, d, it.amount, !!it.essential);
+    for (const it of state.items) {
+      let saved = it.saved || 0;
+      for (const d of datesFor(it, to)) { push(it, it.kind, d, it.amount, !!it.essential); const o = out[out.length - 1]; if (saved && !o.mark) { o.saved = Math.min(saved, o.amount); saved = 0; } }
+    }
     const target = orderDebts(liveDebts(state), state.strategy)[0];
     for (const debt of state.debts) {
       let left = debtBalance(state, debt);
@@ -79,14 +82,35 @@
   }
 
   const KIND_RANK = o => (o.essential ? 0 : 1);
-  const byUrgency = (a, b) => a.date.localeCompare(b.date) || KIND_RANK(a) - KIND_RANK(b) || b.amount - a.amount;
+  // Payments already missed before today, as an amount someone typed in.
+  function arrears(state, today) {
+    const one = (x, kind, most) => ({ id: x.id + '@past', itemId: x.id, name: x.name, kind, date: today, essential: true, mark: null, past: true, match: x.match || null, level: x.level || null, amount: Math.min(x.behind || 0, most) });
+    return [...state.debts.map(d => one(d, 'debt', debtBalance(state, d))), ...state.items.filter(i => i.kind === 'bill').map(i => one(i, 'bill', Infinity))].filter(o => o.amount > 0);
+  }
+  /* Order of importance. 1 is paid first. Unless someone chooses, late debts are 1, late bills 2, the rest 3. */
+  const lateLevel = o => o.level || (o.kind === 'debt' ? 1 : 2);
+  const placeOf = (state, id) => { const i = (state.order || []).indexOf(id); return i < 0 ? 1e6 : i; };
+  function ranking(state, today) {
+    const late = new Set([...arrears(state, today), ...occurrences(state, addDays(today, -1)).filter(o => !o.mark && o.kind !== 'income')].map(o => o.itemId));
+    const live = new Set(liveDebts(state).map(d => d.id));
+    return [...state.debts.filter(d => live.has(d.id)).map(d => ({ ...d, kind: 'debt', amount: d.min })), ...state.items.filter(i => i.kind === 'bill')]
+      .map(x => ({ id: x.id, name: x.name, kind: x.kind, amount: x.amount, freq: x.freq || 'monthly', late: late.has(x.id), chosen: !!x.level, essential: x.kind === 'debt' || !!x.essential, level: x.level || (late.has(x.id) ? (x.kind === 'debt' ? 1 : 2) : 3) }))
+      .sort((a, b) => a.level - b.level || placeOf(state, a.id) - placeOf(state, b.id) || b.late - a.late || KIND_RANK(a) - KIND_RANK(b) || b.amount - a.amount);
+  }
+  function setLevel(state, id, level) { const s = structuredClone(state); s.items.concat(s.debts).find(x => x.id === id).level = level; return s; }
+  function moveUp(state, id, today) {
+    const s = structuredClone(state), list = ranking(s, today), i = list.findIndex(x => x.id === id);
+    if (i > 0 && list[i - 1].level === list[i].level) { [list[i - 1], list[i]] = [list[i], list[i - 1]]; s.order = list.map(x => x.id); }
+    return s;
+  }
+  const byUrgency = (a, b) => a.date.localeCompare(b.date) || (a.level || 3) - (b.level || 3) || KIND_RANK(a) - KIND_RANK(b) || b.amount - a.amount;
 
   // What to pay, sorted by urgency. Late essentials come before other late items.
   function agenda(state, today, horizon = 35) {
     const open = occurrences(state, addDays(today, horizon)).filter(o => !o.mark);
     const pay = open.filter(o => o.kind !== 'income');
-    const late = pay.filter(o => o.date < today)
-      .sort((a, b) => KIND_RANK(a) - KIND_RANK(b) || a.date.localeCompare(b.date));
+    const late = [...arrears(state, today), ...pay.filter(o => o.date < today)]
+      .sort((a, b) => lateLevel(a) - lateLevel(b) || placeOf(state, a.itemId) - placeOf(state, b.itemId) || KIND_RANK(a) - KIND_RANK(b) || a.date.localeCompare(b.date));
     const week = addDays(today, 7);
     return {
       late,
@@ -111,7 +135,7 @@
       received: sum(tx.filter(t => t.amount > 0), t => t.amount) + sum(marks.filter(([, m]) => m.income), ([, m]) => m.amount),
       spent: -sum(tx.filter(t => t.amount < 0), t => t.amount) + sum(marks.filter(([, m]) => !m.income), ([, m]) => m.amount),
       expected: sum(due.filter(o => o.kind === 'income'), o => o.amount),
-      toPay: sum(due.filter(o => o.kind !== 'income'), o => o.amount)
+      toPay: sum(due.filter(o => o.kind !== 'income'), o => o.amount) + (month === today.slice(0, 7) ? sum(arrears(state, today), o => o.amount) : 0)
     };
   }
 
@@ -133,15 +157,63 @@
     const pays = [...a.late, ...a.today, ...a.week, ...a.later];
     const end = next ? next.date : addDays(today, horizon + 1);
     const before = pays.filter(o => o.date < end || (next && next.date === today && o.date <= today));
-    const due = sum(before, o => o.amount);
-    const res = { balance: start, next, due, dueCount: before.length, days: next ? Math.max(1, daysBetween(today, next.date)) : horizon, free: null, short: null };
+    const net = o => o.amount - (o.saved || 0); // the rest is already in savings
+    const due = sum(before, net), aside = sum(pots(state, today), p => p.now);
+    const res = { balance: start, next, due, aside, dueCount: before.length, days: next ? Math.max(1, daysBetween(today, next.date)) : horizon, free: null, short: null };
     if (start === null) return res;
-    res.free = start - due;
+    res.free = start - due - aside;
     let run = start;
-    const flow = [...pays.map(o => ({ d: o.date < today ? today : o.date, v: -o.amount, o })), ...incomes.map(o => ({ d: o.date, v: o.amount, o }))]
+    const flow = [...pays.map(o => ({ d: o.date < today ? today : o.date, v: -net(o), o })), ...incomes.map(o => ({ d: o.date, v: o.amount, o }))]
       .sort((x, y) => x.d.localeCompare(y.d) || y.v - x.v);
     for (const f of flow) { run += f.v; if (run < 0 && f.v < 0) { res.short = { date: f.d, amount: -run, name: f.o.name }; break; } }
     return res;
+  }
+
+  /* Saving up for bills that don't come every month */
+  const savesUp = i => i.kind === 'bill' && ['yearly', 'quarterly', 'once'].includes(i.freq) && i.aside !== false;
+  function pots(state, today) {
+    const month = today.slice(0, 7), out = [];
+    for (const i of state.items.filter(savesUp)) {
+      const date = datesFor(i, addMonths(today, i.freq === 'once' ? 120 : 13)).find(d => d >= today && !state.marks[i.id + '@' + d]);
+      if (!date) continue;
+      const saved = i.saved || 0, put = i.put && i.put.month === month ? i.put.amount : 0;
+      const months = Math.max(1, (+date.slice(0, 4) - +today.slice(0, 4)) * 12 + +date.slice(5, 7) - +today.slice(5, 7));
+      const need = Math.max(0, i.amount - (saved - put)), monthly = Math.min(need, Math.ceil(need / months / 100) * 100);
+      out.push({ id: i.id, name: i.name, date, amount: i.amount, saved, months, monthly, now: Math.max(0, Math.min(monthly - put, i.amount - saved)) });
+    }
+    return out.sort((a, b) => a.date.localeCompare(b.date));
+  }
+  const allocated = state => sum(state.items, i => i.saved || 0);
+  function putAside(state, id, amount, today, newId, now) {
+    const s = structuredClone(state), i = s.items.find(x => x.id === id), month = today.slice(0, 7);
+    s.savings = { amount: (s.savings ? s.savings.amount : allocated(s)) + amount, date: today };
+    i.saved = (i.saved || 0) + amount;
+    i.put = { month, amount: (i.put && i.put.month === month ? i.put.amount : 0) + amount };
+    s.tx.push({ id: newId(), date: today, desc: 'To savings · ' + i.name, amount: -amount, cat: 'Transfer', src: 'bank', link: null, at: now });
+    return s;
+  }
+  // Takes what was saved for a bill out of savings when that bill is paid. Changes `s`.
+  function usePot(s, id, amount) {
+    const i = s.items.find(x => x.id === id), used = i ? Math.min(i.saved || 0, amount) : 0;
+    if (used) { i.saved -= used; if (s.savings) s.savings.amount -= used; }
+    return used;
+  }
+  function pay(state, o, amount, today, newId, now) {
+    const s = structuredClone(state);
+    if (o.past) {
+      const x = s.debts.concat(s.items).find(x => x.id === o.itemId); x.behind = Math.max(0, (x.behind || 0) - amount);
+      s.marks[`${o.itemId}@past-${now}`] = { date: today, amount, income: false, tx: null, at: now };
+      return s;
+    }
+    const m = s.marks[o.id] = { date: today, amount, income: o.kind === 'income', tx: null, at: now }, used = o.kind === 'bill' ? usePot(s, o.itemId, amount) : 0;
+    if (used) { m.pot = used; m.potTx = newId(); s.tx.push({ id: m.potTx, date: today, desc: 'From savings · ' + o.name, amount: used, cat: 'Transfer', src: 'bank', link: null, at: now }); }
+    return s;
+  }
+  function unpay(state, id) {
+    const s = structuredClone(state), m = s.marks[id]; if (!m) return s;
+    const t = m.tx && s.tx.find(t => t.id === m.tx); if (t) t.link = null;
+    if (m.pot) { const i = s.items.find(x => id.startsWith(x.id + '@')); if (i) i.saved = (i.saved || 0) + m.pot; if (s.savings) s.savings.amount += m.pot; s.tx = s.tx.filter(t => t.id !== m.potTx); }
+    delete s.marks[id]; return s;
   }
 
   /* Payoff plan. Minimums first, extra to one target, freed payments roll over. */
@@ -166,9 +238,10 @@
   /* Statement lines */
   const plain = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   const NOISE = new Set(('card payment purchase pos debit credit direct dd so sepa transfer to from the ref visa mastercard contactless online www com ' +
-    'compra pago tarjeta recibo con de del la el en adeudo domiciliacion transferencia carte paiement achat prelevement cb du le kartenzahlung lastschrift').split(' '));
+    'compra pago tarjeta recibo con de del la el en adeudo domiciliacion transferencia carte paiement achat prelevement cb du le kartenzahlung lastschrift mej mevr dhr mme').split(' '));
   function payee(desc) {
-    const words = plain(desc).replace(/[^a-z\u00c0-\uffff]+/g, ' ').trim().split(' ').filter(w => w.length > 1);
+    // Anything after ' · ' is the message sent with a payment, which changes from month to month.
+    const words = plain(desc.split(' · ')[0]).replace(/[^a-z\u00c0-\uffff]+/g, ' ').trim().split(' ').filter(w => w.length > 1);
     const useful = words.filter(w => !NOISE.has(w));
     return (useful.length ? useful : words).slice(0, 3).join(' ');
   }
@@ -176,18 +249,18 @@
   const KEYWORDS = [
     ['Transfer', /\b(own account|between accounts|internal transfer|traspaso|savings transfer|card repayment|credit card payment|pago tarjeta credito)\b/],
     ['Income', /\b(salary|payroll|wages|nomina|salaire|gehalt|lohn|pension)\b/, 1],
-    ['Housing', /\b(rent|mortgage|landlord|alquiler|hipoteca|loyer|miete|renta)\b/],
-    ['Utilities', /\b(electric\w*|energy|water|gas|power|internet|broadband|fibra|telecom\w*|mobile|vodafone|orange|movistar|telefonica|telcel|o2|t mobile|verizon|luz|agua|strom|edf|iberdrola|endesa)\b/],
+    ['Housing', /\b(rent|mortgage|landlord|alquiler|hipoteca|loyer|miete|renta|huur)\b/],
+    ['Utilities', /\b(electric\w*|energy|water|gas|power|internet|broadband|fibra|telecom\w*|mobile|vodafone|orange|movistar|telefonica|telcel|o2|t mobile|verizon|luz|agua|strom|edf|iberdrola|endesa|engie|luminus|proximus|telenet|fluvius|eneco|ivarem)\b/],
     ['Insurance', /\b(insurance|seguro\w*|assurance|versicherung|allianz|axa|mapfre)\b/],
     ['Debt payment', /\b(loan|prestamo|credito|kredit|pret|klarna|financing|instal?ments?)\b/],
     ['Subscriptions', /\b(netflix|spotify|disney|hbo|prime video|youtube|icloud|apple com bill|google one|gym|gimnasio|fitness)\b/],
-    ['Groceries', /\b(super\w*|grocer\w*|market|mercado\w*|lidl|aldi|carrefour|tesco|sainsbury\w*|walmart|costco|kroger|mercadona|dia|eroski|soriana|oxxo|rewe|edeka|migros|coop|auchan|leclerc)\b/],
+    ['Groceries', /\b(super\w*|grocer\w*|market|mercado\w*|lidl|aldi|carrefour|tesco|sainsbury\w*|walmart|costco|kroger|mercadona|dia|eroski|soriana|oxxo|rewe|edeka|migros|coop|auchan|leclerc|albert heijn|colruyt|delhaize|crf|markt)\b/],
     ['Eating out', /\b(restaurant\w*|cafe\w*|coffee|bar|pizz\w*|burger\w*|mcdonald\w*|starbucks|uber eats|deliveroo|glovo|just eat|doordash|rappi|bakery|panaderia)\b/],
-    ['Transport', /\b(uber|bolt|taxi|metro|train|rail|renfe|bus|transit|fuel|petrol|gasolin\w*|shell|repsol|bp|parking|lyft|sncf)\b/],
-    ['Health', /\b(pharmac\w*|farmacia|dental|dentist\w*|doctor|clinic\w*|hospital|apotheke)\b/],
+    ['Transport', /\b(uber|bolt|taxi|metro|train|rail|renfe|bus|transit|fuel|petrol|gasolin\w*|shell|repsol|bp|parking|lyft|sncf|tinq|q8|esso|dats|totalenergies|nmbs|sncb|de lijn)\b/],
+    ['Health', /\b(pharmac\w*|farmacia|\w*dental|dentist\w*|doctor|clinic\w*|hospital|apotheke)\b/],
     ['Fees', /\b(fee|fees|commission|comision|overdraft|interest charge)\b/],
     ['Cash', /\b(atm|cash|cajero|withdrawal|retrait|geldautomat)\b/],
-    ['Shopping', /\b(amazon|ebay|ikea|zara|h m|primark|decathlon|mercado libre|shein|zalando|el corte ingles)\b/]
+    ['Shopping', /\b(amazon|ebay|ikea|zara|h m|primark|decathlon|mercado libre|shein|zalando|el corte ingles|bol com|action)\b/]
   ];
   const CATEGORIES = ['Groceries', 'Eating out', 'Transport', 'Housing', 'Utilities', 'Insurance', 'Subscriptions', 'Shopping', 'Health', 'Debt payment', 'Cash', 'Fees', 'Income', 'Transfer', 'Other'];
   function categorise(desc, amount, rules) {
@@ -213,7 +286,8 @@
     for (const l of lines) {
       const k = txKey({ ...l, src });
       if (have[k] > 0) { have[k]--; duplicates++; continue; }
-      fresh.push({ ...l, src, cat: categorise(l.desc, l.amount, state.rules), link: null, replaces: null });
+      fresh.push({ ...l, src, cat: (state.rules || {})[payee(l.desc)] || l.hint || categorise(l.desc, l.amount, state.rules), link: null, replaces: null });
+      const added = fresh[fresh.length - 1]; if (added.cat === 'Other' && l.weak) added.cat = l.weak;
     }
     if (src === 'card') {
       for (const l of fresh) if (l.amount > 0) l.cat = 'Transfer'; // paying the card, or a refund
@@ -227,12 +301,13 @@
     if (!fresh.length) return { fresh, duplicates };
     const last = fresh.reduce((a, l) => l.date > a ? l.date : a, fresh[0].date);
     const open = occurrences(state, addDays(last, 10)).filter(o => !o.mark || !o.mark.tx);
+    for (const [id, m] of looseMarks(state)) if (id.includes('@past-')) { const x = state.debts.concat(state.items).find(x => id.startsWith(x.id + '@')); if (x) open.push({ id, name: x.name, match: x.match || null, kind: state.debts.includes(x) ? 'debt' : 'bill', date: m.date, amount: m.amount, mark: m }); }
     const pairs = [];
     fresh.forEach((l, i) => open.forEach(o => {
       if ((o.kind === 'income') !== (l.amount > 0)) return;
       const gap = Math.abs(daysBetween(o.date, l.date)), off = Math.abs(Math.abs(l.amount) - o.amount) / Math.max(1, o.amount);
-      const named = nameMatches(o.name, l.desc);
-      if (named && off <= .3 && gap <= 10) pairs.push({ i, o, score: gap });
+      const known = !!o.match && o.match === payee(l.desc), named = known || nameMatches(o.name, l.desc);
+      if (named && off <= (known ? .6 : .3) && gap <= 10) pairs.push({ i, o, score: gap });
       else if (off <= .001 && gap <= 4) pairs.push({ i, o, score: 100 + gap });
     }));
     const used = new Set();
@@ -254,7 +329,11 @@
         if (old) { at = old.at; s.tx = s.tx.filter(t => t !== old); if (old.link && s.marks[old.link]) { s.marks[old.link].tx = id; l.link = old.link; } }
       }
       s.tx.push({ id, date: l.date, desc: l.desc, amount: l.amount, cat: l.cat, src: l.src, link: l.link || null, imported: true, at });
-      if (l.link) s.marks[l.link] = { date: l.date, amount: Math.abs(l.amount), income: l.amount > 0, tx: id, at: now };
+      if (l.link) {
+        const was = s.marks[l.link], m = s.marks[l.link] = { date: l.date, amount: Math.abs(l.amount), income: l.amount > 0, tx: id, at: now };
+        if (was && was.pot) Object.assign(m, { pot: was.pot, potTx: was.potTx || null });
+        else if (!was && l.amount < 0) { const used = usePot(s, l.link.split('@')[0], m.amount); if (used) Object.assign(m, { pot: used, potTx: null }); }
+      }
     }
     if (balance && (!s.balance || balance.date >= s.balance.date)) s.balance = { ...balance, at: now };
     return s;
@@ -276,7 +355,7 @@
       if (Math.max(...amounts) > Math.min(...amounts) * 1.25) continue;
       if (daysBetween(last.date, today) > 45) continue;
       const income = last.amount > 0;
-      if (state.items.some(i => (i.kind === 'income') === income && nameMatches(i.name, last.desc)) || (!income && state.debts.some(d => nameMatches(d.name, last.desc)))) continue;
+      if (state.items.some(i => (i.kind === 'income') === income && (i.match === payee(last.desc) || nameMatches(i.name, last.desc))) || (!income && state.debts.some(d => nameMatches(d.name, last.desc)))) continue;
       const base = { start: last.date, freq };
       const start = datesFor(base, addDays(today, 60)).find(d => d > last.date);
       const name = payee(last.desc).replace(/^./, c => c.toUpperCase());
@@ -285,5 +364,40 @@
     return out.sort((a, b) => b.amount - a.amount);
   }
 
-  return { addDays, addMonths, daysBetween, monthStart, monthEnd, datesFor, emptyState, debtBalance, liveDebts, orderDebts, occurrences, agenda, monthSummary, balanceNow, runway, payoff, payee, categorise, CATEGORIES, reviewImport, applyImport, findRegulars, countsAsCash };
+  /* Sorting imported payments. The person decides what repeats; this only groups and orders them. */
+  const SHOPS = ['Groceries', 'Eating out', 'Transport', 'Shopping', 'Cash', 'Fees'];
+  const sortKey = t => (t.amount > 0 ? '+' : '-') + payee(t.desc);
+  const nextDate = (last, freq, today) => datesFor({ start: last, freq }, addMonths(today, 13)).find(d => d > last && d >= today);
+  function groupOf(list, key) {
+    const l = [...list].sort((a, b) => a.date.localeCompare(b.date)), last = l[l.length - 1], income = last.amount > 0;
+    const gaps = l.slice(1).map((t, i) => daysBetween(l[i].date, t.date)), all = (lo, hi) => gaps.length > 1 && gaps.every(g => g >= lo && g <= hi);
+    const [name, note = ''] = last.desc.split(' · ');
+    return { key, payee: key.slice(1), name, note, kind: income ? 'income' : 'bill', list: l, last: last.date, amount: Math.abs(last.amount), cat: last.cat, freq: all(6, 8) ? 'weekly' : all(13, 15) ? 'biweekly' : 'monthly', shop: !income && SHOPS.includes(last.cat) };
+  }
+  function toSort(state) {
+    const groups = {};
+    for (const t of state.tx) if (t.imported && countsAsCash(t) && !t.link) (groups[sortKey(t)] ||= []).push(t);
+    return Object.entries(groups).map(([k, l]) => groupOf(l, k)).filter(g => !state.dismissed.includes(g.key)
+      && !state.items.some(i => (i.kind === 'income') === (g.kind === 'income') && (i.match === g.payee || nameMatches(i.name, g.name)))
+      && !(g.kind === 'bill' && state.debts.some(d => nameMatches(d.name, g.name))))
+      .sort((a, b) => a.shop - b.shop || (a.kind === 'income') - (b.kind === 'income') || b.amount - a.amount);
+  }
+  const groupFor = (state, tx) => groupOf(state.tx.filter(t => t.src !== 'card' && sortKey(t) === sortKey(tx)), sortKey(tx));
+  // choices: [{ group, choice: 'once' | 'own' | 'repeat', name, amount, freq, start }]
+  function applySort(state, choices, newId) {
+    const s = structuredClone(state);
+    for (const c of choices) {
+      const g = c.group;
+      s.dismissed = s.dismissed.filter(k => k !== g.key);
+      if (c.choice === 'once') s.dismissed.push(g.key);
+      else if (c.choice === 'own') { s.rules[g.payee] = 'Transfer'; for (const t of s.tx) if (!t.link && payee(t.desc) === g.payee) t.cat = 'Transfer'; }
+      else {
+        const v = { name: c.name, amount: c.amount, freq: c.freq, start: c.start, kind: g.kind, match: g.payee }, old = s.items.find(i => i.match === g.payee && i.kind === g.kind);
+        if (old) Object.assign(old, v); else s.items.push({ id: newId(), ...v, essential: ['Housing', 'Utilities', 'Insurance'].includes(g.cat) });
+      }
+    }
+    return s;
+  }
+
+  return { arrears, ranking, setLevel, moveUp, lateLevel, pots, savesUp, allocated, putAside, pay, unpay, toSort, groupFor, applySort, nextDate, addDays, addMonths, daysBetween, monthStart, monthEnd, datesFor, emptyState, debtBalance, liveDebts, orderDebts, occurrences, agenda, monthSummary, balanceNow, runway, payoff, payee, categorise, CATEGORIES, reviewImport, applyImport, findRegulars, countsAsCash };
 });
