@@ -1,47 +1,35 @@
 # Put Evenday on your phone
 
-About 20 minutes, once, best done on a computer. Until step 7 the app keeps working in this browser only.
-Button names in Firebase and GitHub may differ slightly from these.
+There is no login. One private link opens the figures, on any device. Without the link, the page shows nothing.
 
-**Never put in these files:** real figures, statements, backups, or a service account key.
+**Never put in these files:** real figures, statements, backups, a service account key, or your private link.
 
 ## In Firebase ([console.firebase.google.com](https://console.firebase.google.com))
 
-1. **Create a project.** Choose **Create a project** and name it, for example, `evenday`. Use a new one, separate from your older projects. Google Analytics isn't needed. Stay on the free Spark plan.
-2. **Get the web config.** On the project page choose the web icon `</>`, give the app a nickname, and leave Firebase Hosting unticked. Copy the `firebaseConfig` values and keep them for step 7.
-3. **Switch on Google sign-in.** Go to **Authentication > Get started > Sign-in method > Google**, turn it on, pick your support email, and save.
-4. **Allow your web address.** Go to **Authentication > Settings > Authorized domains > Add domain** and enter `YOUR-GITHUB-NAME.github.io`, without `https://` and without a path. If you use your own domain, add that instead.
-5. **Create the database.** Go to **Firestore Database > Create database**. Choose a location near you, since it can't be changed later, and start in **production mode**.
-6. **Lock it to your account.** Go to **Firestore Database > Rules**, replace everything with the contents of `firestore.rules`, and publish. Nobody can get in yet, and that's correct. You'll add your user ID in step 9.
+1. **Create a project** on the free Spark plan. Google Analytics isn't needed.
+2. **Get the web config.** Choose the web icon `</>`, give the app a nickname, and paste `apiKey`, `authDomain`, `projectId` and `appId` into `config.js`.
+3. **Create the database.** Go to **Firestore Database > Create database**, choose a location near you, and start in **production mode**.
 
-## In the app's files
+## Make the private link
 
-7. **Paste the config.** In `config.js`, replace `null` with the values from step 2:
+4. In a folder outside this one, run this. It prints a new code and its fingerprint:
 
-   ```js
-   window.EVENDAY_FIREBASE = {
-     apiKey: '...',
-     authDomain: '...',
-     projectId: '...',
-     appId: '...'
-   };
+   ```
+   node -e "const c=require('crypto'),k=c.randomBytes(32).toString('base64url');console.log(k,c.createHash('sha256').update(k).digest('hex'))"
    ```
 
-8. **Publish.** Put the contents of this `evenday` folder, and nothing from the folders around it, in a GitHub repository. Then go to **Settings > Pages**, choose **Deploy from a branch**, and pick `main` and `/ (root)`. Anyone can open the page, but it holds no figures.
+5. In `firestore.rules`, replace `PASTE_FINGERPRINT` with the fingerprint, and publish that under **Firestore Database > Rules**. Don't save the real fingerprint in this folder.
+6. Your private link is the page address followed by `#k=` and the code.
 
-## On your phone
+## Publish and open
 
-9. **Sign in once.** Open the page and choose **Sign in with Google**. It will say the account can't open the figures yet and show your user ID. Copy it, put it in the rules in place of `PASTE_YOUR_USER_ID`, publish the rules, and choose **Try again**.
-10. **Add it to your home screen.** On iPhone: Safari, Share, **Add to Home Screen**. On Android: Chrome, menu, **Add to Home screen**.
-
-## Check the lock
-
-- Sign in with a different Google account. It must say the account can't open the figures.
-- In Firebase, **Rules > Rules Playground**: a read of `/users/anyone/settings/main` without signing in must be denied.
+7. Put the contents of this folder in a GitHub repository. Go to **Settings > Pages**, choose **Deploy from a branch**, and pick `main` and `/ (root)`.
+8. Open the private link once on each device. Then add it to the home screen: Safari, Share, **Add to Home Screen**, or Chrome, menu, **Add to Home screen**. If the icon asks for the link, paste it once.
 
 ## Good to know
 
-- **iPhone:** Google sign-in from a home-screen icon is the part most likely to misbehave. If it does, use the page in Safari and tell me what you see.
-- **Offline:** tick "This is my own device" when signing in to keep a copy on that device. Leave it unticked on shared ones.
+- **Anyone with the link can see, change and erase everything.** Share it only with people you trust.
+- **If the link gets out:** download a backup, repeat steps 4 to 6, open the new link and restore the backup. The old link stops working once the rules are published.
+- **Offline:** each device that opened the link keeps a copy.
 - **Backups:** the free plan has no automatic ones. Use **Settings > Download backup** now and then.
-- **Privacy:** Google stores the data, and it isn't end-to-end encrypted. Use nicknames for debts.
+- **Privacy:** Google stores the data, and it isn't end-to-end encrypted.

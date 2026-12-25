@@ -1,4 +1,4 @@
-/* Evenday screens. Figures stay in this browser unless config.js is filled in and you sign in. */
+/* Evenday screens. Figures stay in this browser unless config.js is filled in and Evenday is opened with its private link. */
 (() => {
   'use strict';
   const $ = s => document.querySelector(s), app = $('#app'), sheet = $('#sheet');
@@ -8,7 +8,7 @@
   const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   let today = localDay();
 
-  /* Storage in this browser. When signed in, saving goes through `account` instead. */
+  /* Storage in this browser. Once the private link is open, saving goes to the database instead. */
   const store = {
     load: k => { try { const s = JSON.parse(localStorage.getItem(k)); return s && s.version === 1 ? { ...Core.emptyState(), ...s } : null; } catch { return null; } },
     save: (k, s) => localStorage.setItem(k, JSON.stringify(s)),
@@ -20,9 +20,12 @@
   let look; try { look = localStorage.getItem('evenday:look'); } catch { /* storage blocked */ } if (!LOOKS[look]) look = 'tide';
   const wear = l => { look = l; document.documentElement.dataset.look = l; $('meta[name=theme-color]').content = DESK[l]; }; wear(look);
   let tab = 'now', month = today.slice(0, 7), day = null, money = 'plan', extraTry = null, stratTry = null, draft = null, before = null;
-  // Account sync. `phase` stays 'off' while config.js is empty.
-  const flag = { get: k => { try { return localStorage.getItem(k) === '1'; } catch { return false; } }, set: (k, v) => { try { v ? localStorage.setItem(k, '1') : localStorage.removeItem(k); } catch { /* storage blocked */ } } };
-  const A = { phase: 'off', cloud: null, user: null, live: false, status: { pending: false, offline: false } };
+  /* There is no login. The code after # in the private link opens the figures. It stays in the address so a home screen
+     icon keeps it, and browsers never send that part to the web server. `phase` stays 'off' while config.js is empty. */
+  const LINK = 'evenday:link', readKey = t => (String(t).match(/(?:^\s*|#k=)([\w-]{43})\s*$/) || [])[1] || null;
+  const linkKey = () => { let k = readKey(location.hash); try { if (k) localStorage.setItem(LINK, k); else k = readKey(localStorage.getItem(LINK) || ''); } catch { /* storage blocked */ } return k; };
+  const privateLink = () => location.origin + location.pathname + '#k=' + A.key;
+  const A = { phase: 'off', cloud: null, key: null, live: false, status: { pending: false, offline: false } };
 
   /* Words and numbers */
   const cash = (c, o = {}) => {
@@ -205,8 +208,8 @@
 
   function welcome() {
     app.innerHTML = `<div class="top"><div class="brand">${LOGO}<span class="word">Evenday</span></div></div><div class="welcome"><h1>Know what to pay <mark>next</mark></h1>
-      <p>See what comes in, what goes out and what’s due, most urgent first. ${A.phase === 'off' ? 'Your figures stay in this browser and are never sent anywhere.' : 'Your figures stay in this browser unless you sign in to sync them.'}</p>
-      <button class="btn" data-act="start-import">Start with a bank statement</button><button class="btn alt" data-act="start">Type it in myself</button><button class="btn alt" data-act="demo">Look around with sample figures</button>${A.phase === 'off' ? '' : `<div style="margin-top:20px">${signInParts}</div>`}</div>`;
+      <p>See what comes in, what goes out and what’s due, most urgent first. Your figures stay in this browser and are never sent anywhere.</p>
+      <button class="btn" data-act="start-import">Start with a bank statement</button><button class="btn alt" data-act="start">Type it in myself</button><button class="btn alt" data-act="demo">Look around with sample figures</button></div>`;
   }
 
   function render() {
@@ -220,44 +223,31 @@
     banner();
   }
 
-  /* Account screens */
-  const SIGNIN = {
-    'auth/popup-closed-by-user': '', 'auth/cancelled-popup-request': '', 'auth/popup-blocked': 'The browser blocked the Google window. Allow pop-ups for this page and try again.',
-    'auth/unauthorized-domain': 'This web address isn’t on the allowed list in Firebase yet. See step 4 in SETUP.md.', 'auth/operation-not-allowed': 'Google sign-in isn’t switched on in Firebase yet. See step 3 in SETUP.md.',
-    'auth/network-request-failed': 'No connection. Try again when you’re online.'
-  };
+  /* Opening with the private link */
   function accountView() {
     const page = (h, p, b) => `<div class="top"><div class="brand">${LOGO}<span class="word">Evenday</span></div></div><div class="welcome"><h1>${h}</h1><p>${p}</p>${b}</div>`;
-    const out = '<button class="btn alt" data-act="signout">Sign out</button>', again = '<button class="btn" data-act="retry">Try again</button>', local = '<button class="btn alt" data-act="use-local">Use only this browser for now</button>';
+    const again = '<button class="btn" data-act="retry">Try again</button>', paste = `${field('f-link', 'Private link', '', 'autocomplete="off" autocapitalize="off" spellcheck="false"')}${ERR}<button class="btn" data-act="use-link">Open Evenday</button>`;
     return {
-      loading: () => page('Opening your figures', 'Getting the latest from your account.', local),
-      denied: () => page('This account can’t open the figures yet', 'If this is your own account, paste this user ID into the Firestore rules (step 6 in SETUP.md), publish them, then try again.', `<div class="note" style="overflow-wrap:anywhere;user-select:all">${esc(A.user.uid)}</div><button class="btn" data-act="copy-id" style="margin-top:14px">Copy user ID</button><button class="btn alt" data-act="retry">Try again</button>${out}`),
-      unreachable: () => page('Can’t reach your account', 'Nothing is lost. Check your connection and try again.', again + local),
-      choose: () => page('Your account is empty', 'Bring over the figures already in this browser, or start with nothing.', `<button class="btn" data-act="copy-up">Copy this browser’s figures</button><button class="btn alt" data-act="fresh-up">Start empty</button>${out}`)
+      loading: () => page('Opening your figures', 'This takes a moment.', ''),
+      nolink: () => page('Open your private link', 'Open Evenday with your private link once and this device remembers it. You can also paste the link here.', paste + '<button class="btn alt" data-act="demo">Look around with sample figures</button>'),
+      denied: () => page('This link doesn’t work', 'It may be incomplete or replaced by a newer one. Paste the full link here.', paste),
+      unreachable: () => page('Can’t reach your figures', 'Nothing is lost. Check your connection and try again.', again),
+      choose: () => page('Nothing saved here yet', 'Bring over the figures already in this browser, or start with nothing.', '<button class="btn" data-act="copy-up">Copy this browser’s figures</button><button class="btn alt" data-act="fresh-up">Start empty</button>')
     }[A.phase];
   }
-  const accountSettings = () => {
-    if (A.phase === 'off' || demo) return '';
-    if (A.live) return `<h2 style="margin-top:28px">Account</h2><p class="soft small">Signed in as ${esc(A.user.email || 'your Google account')}. ${A.status.pending ? 'Some changes are still being saved.' : 'Changes sync to your other devices.'}</p>${store.load(KEY) ? '<button class="btn alt" data-act="drop-local">Remove the older copy in this browser</button>' : ''}<button class="btn alt" data-act="signout">Sign out</button>`;
-    return `<h2 style="margin-top:28px">Sync between devices</h2>${signInParts}`;
-  };
-  const signInParts = '<label class="check"><input type="checkbox" id="f-own">This is my own device. Keep a copy for offline use</label><button class="btn alt" data-act="signin" style="margin-top:8px">Sign in with Google</button>';
+  const accountSettings = () => !A.live || demo ? '' : `<h2 style="margin-top:28px">Private link</h2><p class="soft small">Open this link on another device to see and change the same figures. Anyone who has it can do that too, so share it only with people you trust. ${A.status.pending ? 'Some changes are still being saved.' : ''}</p><button class="btn alt" data-act="copy-link">Copy private link</button>${store.load(KEY) ? '<button class="btn alt" data-act="drop-local">Remove the older copy in this browser</button>' : ''}`;
 
   function fill(state) { A.filling = true; A.phase = 'loading'; render(); A.cloud.write(Sync.changes(null, state)); }
   function startAccount() {
     const config = window.EVENDAY_FIREBASE;
     if (!config || !config.apiKey) return;
-    A.phase = flag.get('evenday:account') && !demo ? 'loading' : 'signedout';
+    A.key = linkKey();
+    if (!A.key) { A.phase = 'nolink'; return; }
+    if (!readKey(location.hash)) history.replaceState(null, '', '#k=' + A.key);
+    A.phase = 'loading';
     Cloud.loadSdk().then(sdk => {
-      A.cloud = Cloud.create(sdk, config, () => flag.get('evenday:offline'), {
-        user(u) {
-          A.user = u; before = null; $('#toast').innerHTML = '';
-          if (u) { flag.set('evenday:account', true); if (demo) { store.clear(DEMO); demo = false; } A.phase = 'loading'; if (sheet.open) close(); }
-          else { flag.set('evenday:account', false); if (A.live) S = store.load(KEY); A.live = false; A.phase = 'signedout'; }
-          render();
-        },
+      A.cloud = Cloud.create(sdk, config, A.key, {
         state(s) {
-          if (A.phase === 'paused') return;
           if (!s) {
             if (A.phase === 'choose' || A.filling) return;
             if (Sync.hasFigures(store.load(KEY))) { A.phase = 'choose'; return render(); }
@@ -270,22 +260,22 @@
         },
         status(v) { const was = A.status; A.status = v; if (A.live && !demo && (was.pending !== v.pending || was.offline !== v.offline)) banner(); },
         error(kind, e) {
-          console.warn('Evenday account:', kind, e && e.code);
+          console.warn('Evenday sync:', kind, e && e.code);
           if (kind === 'write' && A.filling) { A.filling = false; A.phase = 'choose'; render(); }
-          if (kind === 'write') return toast('That change wasn’t saved to your account. Check it and try again.');
-          if (A.phase === 'paused' || (kind === 'unreachable' && A.live)) return;
+          if (kind === 'write') return toast('That change wasn’t saved. Check it and try again.');
+          if (kind === 'unreachable' && A.live) return;
           A.live = false; A.phase = kind === 'denied' ? 'denied' : 'unreachable'; if (sheet.open) close(); render();
         }
-      }, window.EVENDAY_HOME || null);
-    }).catch(() => { A.phase = A.phase === 'loading' ? 'unreachable' : 'failed'; render(); });
+      });
+    }).catch(() => { A.phase = 'unreachable'; render(); });
   }
+  addEventListener('hashchange', () => { const k = readKey(location.hash); if (k && k !== A.key) location.reload(); });
   let bannerTimer;
   function banner() {
     clearTimeout(bannerTimer);
     // Short saves shouldn't flash a message.
-    bannerTimer = setTimeout(() => { const b = $('#sync'); if (b) b.textContent = !A.live || demo ? '' : A.status.pending ? (flag.get('evenday:offline') ? 'Waiting for a connection. Changes are kept on this device.' : 'Not saved to your account yet. Keep this page open.') : A.status.offline ? 'Offline. Showing the last figures.' : ''; }, 1500);
+    bannerTimer = setTimeout(() => { const b = $('#sync'); if (b) b.textContent = !A.live || demo ? '' : A.status.pending ? 'Waiting for a connection. Changes are kept on this device.' : A.status.offline ? 'Offline. Showing the last figures.' : ''; }, 1500);
   }
-  addEventListener('beforeunload', e => { if (A.live && A.status.pending && !flag.get('evenday:offline')) e.preventDefault(); });
 
   /* Sheets */
   function open(title, html) { sheet.innerHTML = `<div class="sh"><header><h1 id="sheet-title">${title}</h1><button data-act="close">Close</button></header>${html}</div>`; if (!sheet.open) sheet.showModal(); sheet.scrollTop = 0; }
@@ -431,7 +421,7 @@
     draft = { form: 'import', kind: draft?.kind || 'bank' };
     open('Import a statement', `${note}<p class="soft">In your bank’s website or app, download your statement as a PDF or CSV. After adding it, you choose which payments repeat.</p>
       <div class="seg"><button data-act="kind" data-v="bank" aria-pressed="${draft.kind === 'bank'}">Bank account</button><button data-act="kind" data-v="card" aria-pressed="${draft.kind === 'card'}">Credit card</button></div>
-      <button class="btn" data-act="choose">Choose PDF or CSV</button>${demo ? '<button class="btn alt" data-act="sample-csv">Try a sample statement</button>' : ''}<p class="soft small" style="margin-top:14px">${A.live && !demo ? 'The file is read on this device. The payments in it are saved to your account.' : 'The file is read on this device and isn’t uploaded.'} Long numbers, such as account or card numbers, are left out.</p>`);
+      <button class="btn" data-act="choose">Choose PDF or CSV</button>${demo ? '<button class="btn alt" data-act="sample-csv">Try a sample statement</button>' : ''}<p class="soft small" style="margin-top:14px">${A.live && !demo ? 'The file is read on this device. The payments in it are saved with your figures.' : 'The file is read on this device and isn’t uploaded.'} Long numbers, such as account or card numbers, are left out.</p>`);
   }
   async function readStatement(buffer) {
     const head = new Uint8Array(buffer.slice(0, 1024)), pdf = String.fromCharCode(...head).includes('%PDF-');
@@ -561,28 +551,16 @@
     flip() { draft.a.flip = !draft.r.flip; review(); }, 'do-import': doImport,
     backup() { const u = URL.createObjectURL(new Blob([JSON.stringify(S, null, 1)], { type: 'application/json' })), l = document.createElement('a'); l.href = u; l.download = `evenday-backup-${today}.json`; l.click(); setTimeout(() => URL.revokeObjectURL(u), 1e4); },
     restore() { pickFile('.json,application/json', buffer => { let s; try { s = JSON.parse(Statement.decode(buffer)); } catch { /* handled below */ } if (!s || s.version !== 1 || !Array.isArray(s.tx) || !Array.isArray(s.items) || !Array.isArray(s.debts)) return toast('That file isn’t an Evenday backup. Nothing changed.'); if (commit({ ...Core.emptyState(), ...s }, 'Backup restored')) close(); }); },
-    erase() { draft = { form: 'erase' }; open('Erase everything?', `<p>This removes all figures from ${A.live && !demo ? 'your account, on every device,' : 'this browser'} and can’t be undone. Download a backup first if you might want them.</p><button class="btn bad" data-act="erase-yes">Erase everything</button><button class="btn alt" data-act="settings">Keep my figures</button>`); },
+    erase() { draft = { form: 'erase' }; open('Erase everything?', `<p>This removes all figures from ${A.live && !demo ? 'every device' : 'this browser'} and can’t be undone. Download a backup first if you might want them.</p><button class="btn bad" data-act="erase-yes">Erase everything</button><button class="btn alt" data-act="settings">Keep my figures</button>`); },
     'erase-yes'() {
       if (A.live && !demo) { if (commit(Core.emptyState(), 'Everything erased', false)) close(); return; }
       store.clear(demo ? DEMO : KEY); demo = false; S = A.live ? A.state : store.load(KEY); before = null; close(); render();
     },
-    signin() {
-      if ($('#f-own')) flag.set('evenday:offline', $('#f-own').checked);
-      if (!A.cloud) return toast(A.phase === 'failed' ? 'Sign-in couldn’t load. Check your connection and reopen the app.' : 'Sign-in is still loading. Try again in a moment.');
-      if (A.user) { close(); return ACT.retry(); }
-      A.cloud.signIn().catch(e => { const m = SIGNIN[e.code]; if (m !== '') toast(m || `Sign-in didn’t work (${e.code || 'unknown reason'}).`); });
-    },
-    async signout() {
-      if (A.status.pending) return toast('Some changes aren’t saved to your account yet. Wait for the connection, then sign out.');
-      let clean; try { clean = await A.cloud.signOut(); } catch { return toast('Sign-out didn’t finish. Try again.'); }
-      flag.set('evenday:account', false);
-      if (!clean) return toast('Signed out, but an offline copy may remain because Evenday is open in another tab. Close it, then sign in and out again.'); location.reload();
-    },
+    'use-link'() { const k = readKey(val('f-link')); if (!k) return problem('That isn’t a full Evenday link. Copy all of it, including the part after #.'); try { localStorage.setItem(LINK, k); } catch { /* storage blocked */ } history.replaceState(null, '', '#k=' + k); location.reload(); },
+    'copy-link'() { const l = privateLink(); (navigator.clipboard ? navigator.clipboard.writeText(l) : Promise.reject()).then(() => toast('Private link copied'), () => toast('Couldn’t copy. Copy it from the address bar instead.')); },
     retry() { A.phase = 'loading'; render(); A.cloud ? A.cloud.retry() : location.reload(); },
-    'use-local'() { A.phase = 'paused'; S = store.load(KEY); render(); },
     'copy-up'() { fill(store.load(KEY)); },
     'fresh-up'() { fill(Core.emptyState()); },
-    'copy-id'() { navigator.clipboard?.writeText(A.user.uid).then(() => toast('User ID copied'), () => toast('Couldn’t copy. Select the ID and copy it by hand.')); },
     'drop-local'() { store.clear(KEY); close(); toast('Old copy removed from this browser'); }
   };
   document.addEventListener('click', e => { const b = e.target.closest('[data-act]'); if (b && ACT[b.dataset.act]) ACT[b.dataset.act](b); else if (e.target === sheet) close(); });
